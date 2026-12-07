@@ -1579,4 +1579,27 @@ public sealed class AppSettingsServiceTests
         Assert.False(clone.SuppressPanelInFullscreen);
         Assert.False(clone.SuppressHotkeysInFullscreen);
     }
+
+    [Fact]
+    public void CloneAppSettings_DeepClonesNestedCollectionsAndObjects()
+    {
+        var settings = new AppSettings
+        {
+            Contexts = [new PanelContext { Id = "ctx-1", Name = "Main" }],
+            Elements = [new CustomElement { Id = "el-1", Name = "Btn", ContextId = "ctx-1" }],
+            Ai = new AiSettings { FreeTierOnly = true },
+            Sentry = new SentrySettings { IsEnabled = true, Environment = "staging" }
+        };
+
+        var clone = InvokeCloneAppSettings(settings);
+        clone.Contexts[0].Name = "Mutated";
+        clone.Elements[0].Name = "MutatedBtn";
+        clone.Ai.FreeTierOnly = false;
+        clone.Sentry!.Environment = "prod";
+
+        Assert.Equal("Main", settings.Contexts[0].Name);
+        Assert.Equal("Btn", settings.Elements[0].Name);
+        Assert.True(settings.Ai.FreeTierOnly);
+        Assert.Equal("staging", settings.Sentry!.Environment);
+    }
 }

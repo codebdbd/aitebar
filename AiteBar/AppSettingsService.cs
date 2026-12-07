@@ -9,6 +9,11 @@ using System.Threading.Tasks;
 
 namespace AiteBar
 {
+    public sealed class SettingsChangedEventArgs(AppSettings settingsSnapshot) : EventArgs
+    {
+        public AppSettings SettingsSnapshot { get; } = settingsSnapshot;
+    }
+
     public class AppSettingsService
     {
         private static readonly JsonSerializerOptions _jsonOptions = new() { WriteIndented = false };
@@ -43,12 +48,14 @@ namespace AiteBar
             }
             set
             {
+                AppSettings snapshot;
                 lock (_stateLock)
                 {
                     _appSettings = CloneAppSettings(value);
                     _elements = _appSettings.Elements;
+                    snapshot = CloneAppSettings(_appSettings);
                 }
-                SettingsChanged?.Invoke(this, EventArgs.Empty);
+                SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             }
         }
 
@@ -56,6 +63,7 @@ namespace AiteBar
         {
             ArgumentNullException.ThrowIfNull(update);
 
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 var next = CloneAppSettings(_appSettings);
@@ -63,9 +71,10 @@ namespace AiteBar
                 next.Elements = [.. _elements];
                 _appSettings = CloneAppSettings(next);
                 _elements = _appSettings.Elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
         }
 
         public IReadOnlyList<CustomElement> Elements
@@ -81,367 +90,14 @@ namespace AiteBar
 
         internal static AppSettings CloneAppSettings(AppSettings original)
         {
-            var clone = new AppSettings
-            {
-                GlobalHotkeyCtrl = original.GlobalHotkeyCtrl,
-                GlobalHotkeyAlt = original.GlobalHotkeyAlt,
-                GlobalHotkeyShift = original.GlobalHotkeyShift,
-                GlobalHotkeyWin = original.GlobalHotkeyWin,
-                GlobalHotkeyKey = original.GlobalHotkeyKey,
-                ShowPresetSearch = original.ShowPresetSearch,
-                ShowPresetScreenshot = original.ShowPresetScreenshot,
-                ShowPresetVideo = original.ShowPresetVideo,
-                ShowPresetCalc = original.ShowPresetCalc,
-                ShowPresetExplorer = original.ShowPresetExplorer,
-                ShowPresetDownloads = original.ShowPresetDownloads,
-                ShowPresetFileSorter = original.ShowPresetFileSorter,
-                ShowPresetDiskCleaner = original.ShowPresetDiskCleaner,
-                ShowPresetIconConverter = original.ShowPresetIconConverter,
-                ShowPresetColorPicker = original.ShowPresetColorPicker,
-                ShowPresetQuickNote = original.ShowPresetQuickNote,
-                ShowPresetQRCodeGenerator = original.ShowPresetQRCodeGenerator,
-                ShowPresetClipboardManager = original.ShowPresetClipboardManager,
-                ShowPresetTimerStopwatch = original.ShowPresetTimerStopwatch,
-                ShowPresetShowDesktop = original.ShowPresetShowDesktop,
-                ShowPresetAppsFolder = original.ShowPresetAppsFolder,
-                ShowPresetCopilot = original.ShowPresetCopilot,
-                ShowPresetTextProcessing = original.ShowPresetTextProcessing,
-                ShowPresetPromptBuilder = original.ShowPresetPromptBuilder,
-                ShowPresetZenEditor = original.ShowPresetZenEditor,
-                ShowPresetAiteProfiles = original.ShowPresetAiteProfiles,
-                ShowPresetTelegramPostEditor = original.ShowPresetTelegramPostEditor,
-                ShowPresetIptvPlayer = original.ShowPresetIptvPlayer,
-                ZenEditorExitOnSideClick = original.ZenEditorExitOnSideClick,
-                ZenEditorSideSafetyMargin = original.ZenEditorSideSafetyMargin,
-                ClipboardManagerPersistHistory = original.ClipboardManagerPersistHistory,
-                QuickNoteThemeId = original.QuickNoteThemeId,
-                QuickNotePinned = original.QuickNotePinned,
-                QuickNoteLeft = original.QuickNoteLeft,
-                QuickNoteTop = original.QuickNoteTop,
-                QuickNoteWidth = original.QuickNoteWidth,
-                QuickNoteHeight = original.QuickNoteHeight,
-                TimerSoundEnabled = original.TimerSoundEnabled,
-                TimerIsStopwatchMode = original.TimerIsStopwatchMode,
-                TimerDuration = original.TimerDuration,
-                Edge = original.Edge,
-                MonitorIndex = original.MonitorIndex,
-                MonitorDeviceName = original.MonitorDeviceName,
-                ActivationZoneSizePercent = original.ActivationZoneSizePercent,
-                PanelSizePercent = original.PanelSizePercent,
-                ActivationDelayMs = original.ActivationDelayMs,
-                UiCulture = original.UiCulture,
-                ActiveContextId = original.ActiveContextId,
-                CheckForUpdatesEnabled = original.CheckForUpdatesEnabled,
-                ShowPanelOnMouseHover = original.ShowPanelOnMouseHover,
-                SuppressPanelInFullscreen = original.SuppressPanelInFullscreen,
-                SuppressHotkeysInFullscreen = original.SuppressHotkeysInFullscreen,
-                ShowTaskbarPositionIndicator = original.ShowTaskbarPositionIndicator,
-                TaskbarIndicatorPositionX = original.TaskbarIndicatorPositionX,
-                TaskbarIndicatorPositionY = original.TaskbarIndicatorPositionY,
-                Ai = new AiSettings
-                {
-                    FreeTierOnly = original.Ai?.FreeTierOnly ?? true,
-                    ProviderOrder = [.. (original.Ai?.ProviderOrder ?? [])],
-                    Connections = original.Ai?.Connections?.Select(connection => new AiConnectionSettings
-                    {
-                        Id = connection.Id,
-                        ProviderId = connection.ProviderId,
-                        DisplayName = connection.DisplayName,
-                        CredentialTarget = connection.CredentialTarget,
-                        IsEnabled = connection.IsEnabled,
-                        PreferredModelId = connection.PreferredModelId,
-                        CustomBaseUrl = connection.CustomBaseUrl
-                    }).ToList() ?? []
-                },
-                Iptv = original.Iptv != null ? original.Iptv.Clone() : new(),
-                RssFeeds = [.. original.RssFeeds ?? []],
-                TelegramReadingSources = [.. original.TelegramReadingSources ?? []],
-                SavedPrompts = [.. original.SavedPrompts ?? []],
-                TelegramPublishingCategories = new(original.TelegramPublishingCategories ?? [], StringComparer.Ordinal),
-                AiConnectionDisplayOrder = [.. original.AiConnectionDisplayOrder ?? []],
-                TelegramBotDisplayOrder = [.. original.TelegramBotDisplayOrder ?? []],
-                TelegramChannelDisplayOrder = [.. original.TelegramChannelDisplayOrder ?? []],
-                NextContextHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.NextContextHotkey.Ctrl,
-                    Alt = original.NextContextHotkey.Alt,
-                    Shift = original.NextContextHotkey.Shift,
-                    Win = original.NextContextHotkey.Win,
-                    Key = original.NextContextHotkey.Key
-                },
-                PreviousContextHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.PreviousContextHotkey.Ctrl,
-                    Alt = original.PreviousContextHotkey.Alt,
-                    Shift = original.PreviousContextHotkey.Shift,
-                    Win = original.PreviousContextHotkey.Win,
-                    Key = original.PreviousContextHotkey.Key
-                },
-                AddButtonHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.AddButtonHotkey.Ctrl,
-                    Alt = original.AddButtonHotkey.Alt,
-                    Shift = original.AddButtonHotkey.Shift,
-                    Win = original.AddButtonHotkey.Win,
-                    Key = original.AddButtonHotkey.Key
-                },
-                FileSorterHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.FileSorterHotkey.Ctrl,
-                    Alt = original.FileSorterHotkey.Alt,
-                    Shift = original.FileSorterHotkey.Shift,
-                    Win = original.FileSorterHotkey.Win,
-                    Key = original.FileSorterHotkey.Key
-                },
-                IconConverterHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.IconConverterHotkey.Ctrl,
-                    Alt = original.IconConverterHotkey.Alt,
-                    Shift = original.IconConverterHotkey.Shift,
-                    Win = original.IconConverterHotkey.Win,
-                    Key = original.IconConverterHotkey.Key
-                },
-                QuickNoteHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.QuickNoteHotkey.Ctrl,
-                    Alt = original.QuickNoteHotkey.Alt,
-                    Shift = original.QuickNoteHotkey.Shift,
-                    Win = original.QuickNoteHotkey.Win,
-                    Key = original.QuickNoteHotkey.Key
-                },
-                ColorPickerHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.ColorPickerHotkey.Ctrl,
-                    Alt = original.ColorPickerHotkey.Alt,
-                    Shift = original.ColorPickerHotkey.Shift,
-                    Win = original.ColorPickerHotkey.Win,
-                    Key = original.ColorPickerHotkey.Key
-                },
-                TimerStopwatchHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.TimerStopwatchHotkey.Ctrl,
-                    Alt = original.TimerStopwatchHotkey.Alt,
-                    Shift = original.TimerStopwatchHotkey.Shift,
-                    Win = original.TimerStopwatchHotkey.Win,
-                    Key = original.TimerStopwatchHotkey.Key
-                },
-                QRCodeGeneratorHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.QRCodeGeneratorHotkey.Ctrl,
-                    Alt = original.QRCodeGeneratorHotkey.Alt,
-                    Shift = original.QRCodeGeneratorHotkey.Shift,
-                    Win = original.QRCodeGeneratorHotkey.Win,
-                    Key = original.QRCodeGeneratorHotkey.Key
-                },
-                ClipboardManagerHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.ClipboardManagerHotkey.Ctrl,
-                    Alt = original.ClipboardManagerHotkey.Alt,
-                    Shift = original.ClipboardManagerHotkey.Shift,
-                    Win = original.ClipboardManagerHotkey.Win,
-                    Key = original.ClipboardManagerHotkey.Key
-                },
-                TextProcessingHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.TextProcessingHotkey.Ctrl,
-                    Alt = original.TextProcessingHotkey.Alt,
-                    Shift = original.TextProcessingHotkey.Shift,
-                    Win = original.TextProcessingHotkey.Win,
-                    Key = original.TextProcessingHotkey.Key
-                },
-                PromptBuilderHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.PromptBuilderHotkey.Ctrl,
-                    Alt = original.PromptBuilderHotkey.Alt,
-                    Shift = original.PromptBuilderHotkey.Shift,
-                    Win = original.PromptBuilderHotkey.Win,
-                    Key = original.PromptBuilderHotkey.Key
-                },
-                ZenEditorHotkey = new HotkeyBinding
-                {
-                    Ctrl = original.ZenEditorHotkey.Ctrl,
-                    Alt = original.ZenEditorHotkey.Alt,
-                    Shift = original.ZenEditorHotkey.Shift,
-                    Win = original.ZenEditorHotkey.Win,
-                    Key = original.ZenEditorHotkey.Key
-                },
-                AiteProfilesHotkey = original.AiteProfilesHotkey != null ? new HotkeyBinding
-                {
-                    Ctrl = original.AiteProfilesHotkey.Ctrl,
-                    Alt = original.AiteProfilesHotkey.Alt,
-                    Shift = original.AiteProfilesHotkey.Shift,
-                    Win = original.AiteProfilesHotkey.Win,
-                    Key = original.AiteProfilesHotkey.Key
-                } : new(),
-                TelegramPostEditorHotkey = original.TelegramPostEditorHotkey != null ? new HotkeyBinding
-                {
-                    Ctrl = original.TelegramPostEditorHotkey.Ctrl,
-                    Alt = original.TelegramPostEditorHotkey.Alt,
-                    Shift = original.TelegramPostEditorHotkey.Shift,
-                    Win = original.TelegramPostEditorHotkey.Win,
-                    Key = original.TelegramPostEditorHotkey.Key
-                } : new(),
-                IptvPlayerHotkey = original.IptvPlayerHotkey != null ? new HotkeyBinding
-                {
-                    Ctrl = original.IptvPlayerHotkey.Ctrl,
-                    Alt = original.IptvPlayerHotkey.Alt,
-                    Shift = original.IptvPlayerHotkey.Shift,
-                    Win = original.IptvPlayerHotkey.Win,
-                    Key = original.IptvPlayerHotkey.Key
-                } : new(),
-                Contexts = original.Contexts?.Select(ctx => new PanelContext
-                {
-                    Id = ctx.Id,
-                    Name = ctx.Name,
-                    IsNameCustomized = ctx.IsNameCustomized,
-                    IconGlyph = ctx.IconGlyph,
-                    IsEnabled = ctx.IsEnabled,
-                    Color = ctx.Color
-                }).ToList() ?? [],
-                Elements = original.Elements?.Select(el => new CustomElement
-                {
-                    Id = el.Id,
-                    Name = el.Name,
-                    Icon = el.Icon,
-                    IconFont = el.IconFont,
-                    Color = el.Color,
-                    ActionType = el.ActionType,
-                    ActionValue = el.ActionValue,
-                    Browser = el.Browser,
-                    ChromeProfile = el.ChromeProfile,
-                    RotationProfilePaths = [.. (el.RotationProfilePaths ?? [])],
-                    IsAppMode = el.IsAppMode,
-                    IsIncognito = el.IsIncognito,
-                    UseRotation = el.UseRotation,
-                    OpenFullscreen = el.OpenFullscreen,
-                    IsTopmost = el.IsTopmost,
-                    LastUsedProfile = el.LastUsedProfile,
-                    Alt = el.Alt,
-                    Ctrl = el.Ctrl,
-                    Shift = el.Shift,
-                    Win = el.Win,
-                    Key = el.Key,
-                    ImagePath = el.ImagePath,
-                    ScriptArguments = el.ScriptArguments,
-                    SkipScriptConfirmation = el.SkipScriptConfirmation,
-                    HideScriptWindow = el.HideScriptWindow,
-                    KeepScriptWindowOpen = el.KeepScriptWindowOpen,
-                    RunAsAdmin = el.RunAsAdmin,
-                    ContextId = el.ContextId
-                }).ToList() ?? [],
-                UtilityButtonOrder = [.. (original.UtilityButtonOrder ?? [])],
-                TextProcessingLeft = original.TextProcessingLeft,
-                TextProcessingTop = original.TextProcessingTop,
-                TextProcessingWidth = original.TextProcessingWidth,
-                TextProcessingHeight = original.TextProcessingHeight,
-                TextProcessingWindowState = original.TextProcessingWindowState,
-                TextProcessingLastMode = original.TextProcessingLastMode,
-                TextProcessingSelectedConnectionId = original.TextProcessingSelectedConnectionId,
-                TextProcessingSelectedModelId = original.TextProcessingSelectedModelId,
-                TextProcessingSelectedProviderId = original.TextProcessingSelectedProviderId,
-                TextProcessingIsAutoModel = original.TextProcessingIsAutoModel,
-                TextProcessingLastText = original.TextProcessingLastText,
-                SaveTextProcessingDraft = original.SaveTextProcessingDraft,
-                TelegramPostEditorLeft = original.TelegramPostEditorLeft,
-                TelegramPostEditorTop = original.TelegramPostEditorTop,
-                TelegramPostEditorWidth = original.TelegramPostEditorWidth,
-                TelegramPostEditorHeight = original.TelegramPostEditorHeight,
-                TelegramPostEditorWindowState = original.TelegramPostEditorWindowState,
-                TelegramPostEditorServerUrl = original.TelegramPostEditorServerUrl,
-                TelegramPostEditorDeviceId = original.TelegramPostEditorDeviceId,
-                IptvPlayerLeft = original.IptvPlayerLeft,
-                IptvPlayerTop = original.IptvPlayerTop,
-                IptvPlayerWidth = original.IptvPlayerWidth,
-                IptvPlayerHeight = original.IptvPlayerHeight,
-                IptvPlayerWindowState = original.IptvPlayerWindowState,
-                PromptBuilderLeft = original.PromptBuilderLeft,
-                PromptBuilderTop = original.PromptBuilderTop,
-                PromptBuilderWidth = original.PromptBuilderWidth,
-                PromptBuilderHeight = original.PromptBuilderHeight,
-                PromptBuilderWindowState = original.PromptBuilderWindowState,
-                PromptBuilderWindowPlacementInitialized = original.PromptBuilderWindowPlacementInitialized,
-                PromptBuilderLastMode = original.PromptBuilderLastMode,
-                PromptBuilderPaintingStyle = original.PromptBuilderPaintingStyle,
-                PromptBuilderPaintingSection = original.PromptBuilderPaintingSection,
-                PromptBuilderPaintingArtist = original.PromptBuilderPaintingArtist,
-                PromptBuilderAnimationStyle = original.PromptBuilderAnimationStyle,
-                PromptBuilderPhotoSection = original.PromptBuilderPhotoSection,
-                PromptBuilderPhotoStyle = original.PromptBuilderPhotoStyle,
-                PromptBuilderTextType = original.PromptBuilderTextType,
-                PromptBuilderTextTone = original.PromptBuilderTextTone,
-                PromptBuilderAnalysisDirection = original.PromptBuilderAnalysisDirection,
-                PromptBuilderVideoDirection = original.PromptBuilderVideoDirection,
-                PromptBuilderProgrammingProjectType = original.PromptBuilderProgrammingProjectType,
-                PromptBuilderProgrammingStyle = original.PromptBuilderProgrammingStyle,
-                PromptBuilderVisualTarget = original.PromptBuilderVisualTarget,
-                PromptBuilderIconStyle = original.PromptBuilderIconStyle,
-                PromptBuilderGraphicType = original.PromptBuilderGraphicType,
-                PromptBuilderGraphicStyle = original.PromptBuilderGraphicStyle,
-                PromptBuilderArtNudeStyle = original.PromptBuilderArtNudeStyle,
-                PromptBuilderSelectedConnectionId = original.PromptBuilderSelectedConnectionId,
-                PromptBuilderSelectedModelId = original.PromptBuilderSelectedModelId,
-                PromptBuilderSelectedProviderId = original.PromptBuilderSelectedProviderId,
-                PromptBuilderIsAutoModel = original.PromptBuilderIsAutoModel,
-                PromptBuilderLastText = original.PromptBuilderLastText,
-                SavePromptBuilderDrafts = original.SavePromptBuilderDrafts,
-                PromptBuilderDrafts = (original.PromptBuilderDrafts ?? []).ToDictionary(
-                    pair => pair.Key,
-                    pair => new PromptBuilderDraft
-                    {
-                        Input = pair.Value.Input,
-                        Result = pair.Value.Result,
-                        HasResult = pair.Value.HasResult,
-                        ShowOriginal = pair.Value.ShowOriginal
-                    }),
-                SavedFileSortFolders = [.. (original.SavedFileSortFolders ?? [])]
-            };
+            ArgumentNullException.ThrowIfNull(original);
 
-            if (original.LastFileSortOperation != null)
-            {
-                clone.LastFileSortOperation = new FileSortUndoState
-                {
-                    RootPath = original.LastFileSortOperation.RootPath,
-                    CompletedAtUtc = original.LastFileSortOperation.CompletedAtUtc,
-                    Entries = original.LastFileSortOperation.Entries?.Select(e => new FileSortOperationEntry
-                    {
-                        SourcePath = e.SourcePath,
-                        DestinationPath = e.DestinationPath
-                    }).ToList() ?? []
-                };
-            }
-
-            if (original.LastMultiFileSortOperation != null)
-            {
-                clone.LastMultiFileSortOperation = new MultiFileSortUndoState
-                {
-                    PerFolder = original.LastMultiFileSortOperation.PerFolder?.Select(folder => new FileSortUndoState
-                    {
-                        RootPath = folder.RootPath,
-                        CompletedAtUtc = folder.CompletedAtUtc,
-                        Entries = folder.Entries?.Select(e => new FileSortOperationEntry
-                        {
-                            SourcePath = e.SourcePath,
-                            DestinationPath = e.DestinationPath
-                        }).ToList() ?? []
-                    }).ToList() ?? []
-                };
-            }
-
-            if (original.Sentry != null)
-            {
-                clone.Sentry = new SentrySettings
-                {
-                    Dsn = original.Sentry.Dsn,
-                    IsEnabled = original.Sentry.IsEnabled,
-                    Environment = original.Sentry.Environment,
-                    TracesSampleRate = original.Sentry.TracesSampleRate,
-                    SendDefaultPii = original.Sentry.SendDefaultPii
-                };
-            }
-
+            string json = JsonSerializer.Serialize(original, _jsonOptions);
+            AppSettings clone = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions) ?? new AppSettings();
+            clone.Contexts ??= [];
+            clone.Elements ??= [];
             return clone;
         }
-
         public async Task LoadAsync()
         {
             try
@@ -515,7 +171,7 @@ namespace AiteBar
                 if (changed || loadedFromBackup)
                 {
                     await SaveAsync();
-                    SettingsChanged?.Invoke(this, EventArgs.Empty);
+                    SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(Settings));
                 }
             }
             catch (Exception ex)
@@ -1111,6 +767,7 @@ namespace AiteBar
 
         public async Task SaveElementAsync(CustomElement updated, string? removeId = null)
         {
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 if (removeId != null && !string.Equals(removeId, updated.Id, StringComparison.Ordinal))
@@ -1127,9 +784,11 @@ namespace AiteBar
                 {
                     _elements.Add(updated);
                 }
+                _appSettings.Elements = _elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             await SaveAsync();
         }
 
@@ -1155,12 +814,15 @@ namespace AiteBar
 
         public async Task DeleteElementAsync(string id)
         {
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 _elements.RemoveAll(x => x.Id == id);
+                _appSettings.Elements = _elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             await SaveAsync();
         }
 
@@ -1173,55 +835,69 @@ namespace AiteBar
             }
 
             int removed;
+            AppSettings? snapshot = null;
             lock (_stateLock)
             {
                 int before = _elements.Count;
                 _elements.RemoveAll(element => contextIds.Contains(element.ContextId));
                 removed = before - _elements.Count;
                 _appSettings.Elements = _elements;
+                if (removed > 0)
+                {
+                    snapshot = CloneAppSettings(_appSettings);
+                }
             }
 
-            if (removed > 0)
+            if (snapshot != null)
             {
-                SettingsChanged?.Invoke(this, EventArgs.Empty);
+                SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             }
             return removed;
         }
 
         internal async Task AddElementsAsync(IEnumerable<CustomElement> elements)
         {
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 _elements.AddRange(elements);
+                _appSettings.Elements = _elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             await SaveAsync();
         }
 
         public async Task InsertElementAfterAsync(string sourceId, CustomElement element)
         {
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 int sourceIndex = _elements.FindIndex(x => string.Equals(x.Id, sourceId, StringComparison.Ordinal));
                 if (sourceIndex >= 0) _elements.Insert(sourceIndex + 1, element);
                 else _elements.Add(element);
+                _appSettings.Elements = _elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             await SaveAsync();
         }
 
         public async Task UpdateElementAsync(string id, Action<CustomElement> update)
         {
+            AppSettings snapshot;
             lock (_stateLock)
             {
                 var element = _elements.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
                 if (element == null) return;
                 update(element);
+                _appSettings.Elements = _elements;
+                snapshot = CloneAppSettings(_appSettings);
             }
 
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             await SaveAsync();
         }
 

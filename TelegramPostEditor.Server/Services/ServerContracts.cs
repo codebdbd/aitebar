@@ -5,6 +5,7 @@ namespace TelegramPostEditor.Server.Services;
 public sealed record PairStartRequest(string PairingCode, string DeviceName);
 public sealed record PairConfirmRequest(string PairingCode, string DeviceName);
 public sealed record PairResponse(string DeviceId, string AccessToken);
+public sealed record AuthRefreshResponse(string DeviceId, string AccessToken, DateTime ExpiresUtc);
 
 public sealed record ChannelUpsertRequest(
     string BotId,

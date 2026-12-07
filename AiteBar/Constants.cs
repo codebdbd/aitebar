@@ -43,4 +43,7 @@ public static class Constants
 
     /// <summary>Chrome size (padding/border) around the panel (device-independent pixels).</summary>
     public const double PanelChrome = 8;
+
+    /// <summary>Visible offset below the top edge when the panel is docked at the top (device-independent pixels).</summary>
+    public const double TopPanelVisibleOffset = 5;
 }

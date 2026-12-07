@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
 using TelegramPostEditor.Server.Persistence;
 using TelegramPostEditor.Server.Security;
@@ -38,6 +40,34 @@ if (args.Contains("--create-pairing-code", StringComparer.Ordinal))
     return;
 }
 
+int tokenLifetimeDays = Math.Clamp(builder.Configuration.GetValue("Security:TokenLifetimeDays", 90), 1, 3650);
+long maxMediaBytesPerDevice = Math.Max(1L, builder.Configuration.GetValue("Storage:MaxMediaBytesPerDevice", 500L * 1024 * 1024));
+int pairRateLimitPerMinute = Math.Max(1, builder.Configuration.GetValue("Security:PairRateLimitPerMinute", 10));
+int mediaRateLimitPerMinute = Math.Max(1, builder.Configuration.GetValue("Security:MediaRateLimitPerMinute", 30));
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("pair", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = pairRateLimitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+    options.AddPolicy("media", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = mediaRateLimitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
 builder.Services.AddSingleton(migrator);
 builder.Services.AddSingleton(protector);
 builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(45) });
@@ -53,6 +83,7 @@ builder.Services.AddSingleton(sp => new PublicationWorker(
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PublicationWorker>());
 
 var app = builder.Build();
+app.UseRateLimiter();
 
 app.MapGet("/api/v1/health", () => Results.Ok(new { status = "ok", utc = DateTime.UtcNow }));
 
@@ -82,7 +113,7 @@ app.MapPost("/api/v1/pair/start", (PairStartRequest req) =>
     }
 
     return Results.Ok(new { valid = true, expiresUtc = exp });
-});
+}).RequireRateLimiting("pair");
 
 app.MapPost("/api/v1/pair/confirm", (PairConfirmRequest req) =>
 {
@@ -131,19 +162,64 @@ app.MapPost("/api/v1/pair/confirm", (PairConfirmRequest req) =>
         insDev.ExecuteNonQuery();
     }
 
+    DateTime tokenExpiresAt = DateTime.UtcNow.AddDays(tokenLifetimeDays);
     using (SqliteCommand insTok = conn.CreateCommand())
     {
         insTok.Transaction = tx;
-        insTok.CommandText = "INSERT INTO auth_tokens (token_hash, device_id, created_utc) VALUES ($hash, $dev, $now);";
+        insTok.CommandText = "INSERT INTO auth_tokens (token_hash, device_id, created_utc, expires_utc) VALUES ($hash, $dev, $now, $exp);";
         insTok.Parameters.AddWithValue("$hash", tokenHash);
         insTok.Parameters.AddWithValue("$dev", deviceId);
         insTok.Parameters.AddWithValue("$now", now);
+        insTok.Parameters.AddWithValue("$exp", tokenExpiresAt.ToString("O"));
         insTok.ExecuteNonQuery();
     }
 
     tx.Commit();
     return Results.Ok(new PairResponse(deviceId, rawToken));
-});
+}).RequireRateLimiting("pair");
+
+app.MapPost("/api/v1/auth/refresh", (HttpContext ctx) =>
+{
+    if (!TryAuthenticateWithHash(ctx, migrator, out string deviceId, out string oldTokenHash))
+    {
+        return Results.Unauthorized();
+    }
+
+    string newRawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    string newTokenHash = SecretProtector.HashToken(newRawToken);
+    DateTime nowUtc = DateTime.UtcNow;
+    DateTime newExpiresAt = nowUtc.AddDays(tokenLifetimeDays);
+    string nowStr = nowUtc.ToString("O");
+
+    using SqliteConnection conn = migrator.OpenConnection();
+    using SqliteTransaction tx = conn.BeginTransaction();
+
+    using (SqliteCommand revokeOld = conn.CreateCommand())
+    {
+        revokeOld.Transaction = tx;
+        revokeOld.CommandText = "UPDATE auth_tokens SET revoked_utc = $now WHERE token_hash = $oldHash AND revoked_utc IS NULL;";
+        revokeOld.Parameters.AddWithValue("$now", nowStr);
+        revokeOld.Parameters.AddWithValue("$oldHash", oldTokenHash);
+        if (revokeOld.ExecuteNonQuery() == 0)
+        {
+            return Results.Unauthorized();
+        }
+    }
+
+    using (SqliteCommand insNew = conn.CreateCommand())
+    {
+        insNew.Transaction = tx;
+        insNew.CommandText = "INSERT INTO auth_tokens (token_hash, device_id, created_utc, expires_utc) VALUES ($hash, $dev, $now, $exp);";
+        insNew.Parameters.AddWithValue("$hash", newTokenHash);
+        insNew.Parameters.AddWithValue("$dev", deviceId);
+        insNew.Parameters.AddWithValue("$now", nowStr);
+        insNew.Parameters.AddWithValue("$exp", newExpiresAt.ToString("O"));
+        insNew.ExecuteNonQuery();
+    }
+
+    tx.Commit();
+    return Results.Ok(new AuthRefreshResponse(deviceId, newRawToken, newExpiresAt));
+}).RequireRateLimiting("pair");
 
 app.MapGet("/api/v1/channels", (HttpContext ctx) =>
 {
@@ -256,12 +332,24 @@ app.MapPost("/api/v1/media", async (HttpContext ctx) =>
     }
 
     string mediaId = $"{deviceId}:{clientMediaId?.ToLowerInvariant() ?? Guid.NewGuid().ToString("N")}";
+    using (SqliteConnection quotaConn = migrator.OpenConnection())
+    using (SqliteCommand quotaCmd = quotaConn.CreateCommand())
+    {
+        quotaCmd.CommandText = "SELECT COALESCE(SUM(size_bytes), 0) FROM uploaded_media WHERE device_id = $dev AND id <> $id;";
+        quotaCmd.Parameters.AddWithValue("$dev", deviceId);
+        quotaCmd.Parameters.AddWithValue("$id", mediaId);
+        long usedBytes = Convert.ToInt64(quotaCmd.ExecuteScalar());
+        if (usedBytes + file.Length > maxMediaBytesPerDevice)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+    }
     string expectedSha = form["sha256"].FirstOrDefault() ?? string.Empty;
     int kind = int.TryParse(form["kind"].FirstOrDefault(), out int k) ? k : 3;
 
     string fileName = Path.GetFileName(file.FileName);
-    string extension = Path.GetExtension(fileName);
-    if (extension.Length > 10 || extension.Skip(1).Any(c => !char.IsAsciiLetterOrDigit(c)))
+    string extension = Path.GetExtension(fileName).ToLowerInvariant();
+    if (!AllowedMediaExtensions.Contains(extension))
     {
         extension = string.Empty;
     }
@@ -330,7 +418,7 @@ app.MapPost("/api/v1/media", async (HttpContext ctx) =>
     {
         if (created && !committed) File.Delete(absPath);
     }
-});
+}).RequireRateLimiting("media");
 
 app.MapPost("/api/v1/publications", (
     [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
@@ -580,9 +668,13 @@ app.MapGet("/api/v1/events", ([FromQuery] long? cursor, HttpContext ctx) =>
 
 app.Run();
 
-static bool TryAuthenticate(HttpContext ctx, ServerDbMigrator migrator, out string deviceId)
+static bool TryAuthenticate(HttpContext ctx, ServerDbMigrator migrator, out string deviceId) =>
+    TryAuthenticateWithHash(ctx, migrator, out deviceId, out _);
+
+static bool TryAuthenticateWithHash(HttpContext ctx, ServerDbMigrator migrator, out string deviceId, out string tokenHash)
 {
     deviceId = string.Empty;
+    tokenHash = string.Empty;
     string? auth = ctx.Request.Headers.Authorization.FirstOrDefault();
     if (string.IsNullOrWhiteSpace(auth) || !auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
     {
@@ -598,22 +690,45 @@ static bool TryAuthenticate(HttpContext ctx, ServerDbMigrator migrator, out stri
     string hash = SecretProtector.HashToken(token);
     using SqliteConnection conn = migrator.OpenConnection();
     using SqliteCommand cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT device_id FROM auth_tokens WHERE token_hash = $hash AND revoked_utc IS NULL;";
+    cmd.CommandText = "SELECT device_id, expires_utc FROM auth_tokens WHERE token_hash = $hash AND revoked_utc IS NULL;";
     cmd.Parameters.AddWithValue("$hash", hash);
-    if (cmd.ExecuteScalar() is string dev)
+    using SqliteDataReader reader = cmd.ExecuteReader();
+    if (!reader.Read())
     {
-        deviceId = dev;
-        return true;
+        return false;
     }
-    return false;
+
+    if (!reader.IsDBNull(1))
+    {
+        DateTime expiresAt = DateTime.Parse(reader.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind);
+        if (expiresAt < DateTime.UtcNow)
+        {
+            return false;
+        }
+    }
+
+    deviceId = reader.GetString(0);
+    tokenHash = hash;
+    return true;
 }
 
 static IResult TransitionStatus(string id, string newStatus, string[] allowedFrom, ServerDbMigrator migrator, HttpContext ctx)
 {
     if (!TryAuthenticate(ctx, migrator, out string deviceId)) return Results.Unauthorized();
+    if (allowedFrom.Length == 0)
+    {
+        return Results.Conflict(new { error = $"Cannot transition to {newStatus} from current state." });
+    }
+
     using SqliteConnection conn = migrator.OpenConnection();
     using SqliteCommand cmd = conn.CreateCommand();
-    string allowed = string.Join(", ", allowedFrom.Select(s => $"'{s}'"));
+    string[] statusParams = new string[allowedFrom.Length];
+    for (int i = 0; i < allowedFrom.Length; i++)
+    {
+        statusParams[i] = $"$s{i}";
+        cmd.Parameters.AddWithValue(statusParams[i], allowedFrom[i]);
+    }
+    string allowed = string.Join(", ", statusParams);
     cmd.CommandText = $"""
         UPDATE publication_targets
         SET status = $newStatus,
@@ -659,4 +774,13 @@ static TargetStatusDto ReadTargetDto(SqliteDataReader r) => new(
     r.IsDBNull(6) ? null : r.GetString(6),
     r.IsDBNull(7) ? null : r.GetString(7));
 
-public partial class Program;
+public partial class Program
+{
+    private static readonly HashSet<string> AllowedMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp",
+        ".mp4", ".mov", ".webm", ".mkv", ".avi",
+        ".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a",
+        ".pdf", ".txt", ".zip", ".doc", ".docx"
+    };
+}

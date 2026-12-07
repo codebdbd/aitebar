@@ -126,7 +126,7 @@ public sealed class ServerEndpointsTests
         cmd.ExecuteNonQuery();
     }
 
-    private static Process StartServer(string root)
+    private static Process StartServer(string root, params string[] extraArgs)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -142,6 +142,10 @@ public sealed class ServerEndpointsTests
         start.ArgumentList.Add(root);
         start.ArgumentList.Add("--Logging:LogLevel:Microsoft.Hosting.Lifetime");
         start.ArgumentList.Add("Information");
+        foreach (string arg in extraArgs)
+        {
+            start.ArgumentList.Add(arg);
+        }
         start.Environment["TPE_MASTER_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         return Process.Start(start)!;
     }
@@ -195,5 +199,79 @@ public sealed class ServerEndpointsTests
         };
         request.Headers.Add("Idempotency-Key", key);
         return await client.SendAsync(request, token);
+    }
+
+    [Fact]
+    public async Task AuthRefresh_MediaQuota_AndPairRateLimiting_Enforced()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aitebar_server_sec_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        CancellationToken token = timeout.Token;
+        Process? server = null;
+        try
+        {
+            SeedPairingCodes(root);
+            server = StartServer(
+                root,
+                "--Storage:MaxMediaBytesPerDevice", "10",
+                "--Security:PairRateLimitPerMinute", "3");
+            string address = await ReadServerAddressAsync(server, token);
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+
+            // 1. Pair (uses 1 of 3 pair-policy permits) and refresh token (uses 2 of 3).
+            PairResponse paired = await PairAsync(client, "first-code", token);
+            using HttpResponseMessage refreshResp = await client.PostAsync("/api/v1/auth/refresh", null, token);
+            Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
+            AuthRefreshResponse? refreshed = await refreshResp.Content.ReadFromJsonAsync<AuthRefreshResponse>(cancellationToken: token);
+            Assert.NotNull(refreshed);
+            Assert.NotEqual(paired.AccessToken, refreshed.AccessToken);
+
+            // Old token must now be rejected.
+            using (HttpResponseMessage oldTokenResp = await client.GetAsync("/api/v1/channels", token))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, oldTokenResp.StatusCode);
+            }
+
+            // New token must be accepted.
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshed.AccessToken);
+            using (HttpResponseMessage newTokenResp = await client.GetAsync("/api/v1/channels", token))
+            {
+                Assert.Equal(HttpStatusCode.OK, newTokenResp.StatusCode);
+            }
+
+            // 2. Media quota (limit 10 bytes): 6 bytes OK, another 6 bytes -> 413 PayloadTooLarge.
+            using (HttpResponseMessage okMedia = await UploadAsync(client, Guid.NewGuid().ToString("N"), "123456", token))
+            {
+                Assert.Equal(HttpStatusCode.OK, okMedia.StatusCode);
+            }
+            using (HttpResponseMessage overQuota = await UploadAsync(client, Guid.NewGuid().ToString("N"), "123456", token))
+            {
+                Assert.Equal(HttpStatusCode.RequestEntityTooLarge, overQuota.StatusCode);
+            }
+
+            // 3. Pair rate limit (3/min): 3rd request OK/Unauthorized, 4th -> 429 TooManyRequests.
+            using (HttpResponseMessage third = await client.PostAsJsonAsync("/api/v1/pair/start", new PairStartRequest("bad", "dev"), token))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, third.StatusCode);
+            }
+            using (HttpResponseMessage fourth = await client.PostAsJsonAsync("/api/v1/pair/start", new PairStartRequest("bad", "dev"), token))
+            {
+                Assert.Equal(HttpStatusCode.TooManyRequests, fourth.StatusCode);
+            }
+        }
+        finally
+        {
+            if (server is { HasExited: false })
+            {
+                server.Kill(entireProcessTree: true);
+                server.WaitForExit(3000);
+            }
+            server?.Dispose();
+            if (Directory.Exists(root))
+            {
+                try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        }
     }
 }

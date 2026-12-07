@@ -41,7 +41,8 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
     private readonly AppSettingsService _settingsService;
     private readonly ActionService _actionService;
-    private readonly HotkeyService _hotkeyService = new();
+    private readonly GlobalHotkeyCoordinator _hotkeyCoordinator = new();
+    private readonly PanelPositioningCoordinator _positioningCoordinator = new();
     private readonly PanelPackageService _panelPackageService;
     private readonly AiGateway _aiGateway;
     private readonly TaskbarPositionIndicatorService _positionIndicatorService = new();
@@ -62,7 +63,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
     private System.Windows.Forms.NotifyIcon _notifyIcon = null!;
 
     private const string DonatePageUrl = "https://codebdbd.github.io/";
-    private const double TopPanelVisibleOffset = 5;
+    private const double TopPanelVisibleOffset = Constants.TopPanelVisibleOffset;
     private bool _isPanelDragging = false;
     private bool _panelDragChanged = false;
     private DockEdge _dragStartEdge;
@@ -84,8 +85,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
         private IReadOnlyList<ButtonVisualState> _lastButtonVisualStates = [];
         private int _mouseWheelCaptureToken = 0;
     private readonly CancellationTokenSource _startupCts = new();
-    private readonly SemaphoreSlim _iptvRefreshGate = new(1, 1);
-    private bool _iptvRefreshStarted;
+    private readonly IptvPlayer.IptvBackgroundRefreshCoordinator _iptvRefreshCoordinator;
     private System.Windows.Interop.HwndSource? _windowHwndSource;
     private PanelLayoutHelper.PanelLayoutMetrics _lastMetrics;
     private DateTime _lastContextWheelSwitchUtc = DateTime.MinValue;
@@ -130,6 +130,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
         _aiGateway = new AiGateway(_settingsService);
         _panelPackageService = new PanelPackageService(_settingsService);
         _unifiedButtonService = new UnifiedButtonService(_settingsService);
+        _iptvRefreshCoordinator = new IptvPlayer.IptvBackgroundRefreshCoordinator(_settingsService);
         Top = -2000;
 
         SizeChanged += (s, e) =>
@@ -464,24 +465,8 @@ public partial class MainWindow : Window, ISettingsWindowContext
         return GetTargetScreen(settings.MonitorIndex, settings.MonitorDeviceName);
     }
 
-    internal static Screen? GetTargetScreen(int monitorIndex, string? monitorDeviceName = null)
-    {
-        Screen[] screens = Screen.AllScreens;
-        if (!string.IsNullOrWhiteSpace(monitorDeviceName))
-        {
-            Screen? byDeviceName = screens.FirstOrDefault(screen =>
-                string.Equals(screen.DeviceName, monitorDeviceName, StringComparison.OrdinalIgnoreCase));
-            if (byDeviceName is not null)
-            {
-                return byDeviceName;
-            }
-        }
-
-        return (monitorIndex >= 0 && monitorIndex < screens.Length)
-            ? screens[monitorIndex]
-            : Screen.PrimaryScreen;
-    }
-
+    internal static Screen? GetTargetScreen(int monitorIndex, string? monitorDeviceName = null) =>
+        PanelPositioningCoordinator.GetTargetScreen(monitorIndex, monitorDeviceName);
     private (double AvailableWidth, double AvailableHeight) CalculateAvailableSize()
     {
         AppSettings settings = AppSettings;
@@ -639,31 +624,21 @@ public partial class MainWindow : Window, ISettingsWindowContext
         return UtilityButtonCatalog.CountVisible(AppSettings);
     }
 
-    private static readonly HashSet<HotkeyCommand> AllowedHotkeysWithOwnedWindows = new()
-        {
-            HotkeyCommand.QuickNote,
-            HotkeyCommand.TimerStopwatch
-        };
-
     private IReadOnlyList<string> RegisterGlobalHotkey()
     {
-        if (AppSettings.SuppressHotkeysInFullscreen && _gameFullscreenService.IsGameOrFullscreenForeground())
-        {
-            return Array.Empty<string>();
-        }
-
         IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        IReadOnlyList<HotkeyDefinition> commandDefinitions = _hotkeyService.CreateDefinitions(AppSettings, LocalizationService.Get);
-        IReadOnlyList<HotkeyRegistrationResult> results = _hotkeyService.RegisterAll(hwnd, commandDefinitions);
-        return _hotkeyService.GetFailedDisplayNames(results);
+        return _hotkeyCoordinator.RegisterAll(
+            hwnd,
+            AppSettings,
+            _gameFullscreenService.IsGameOrFullscreenForeground(),
+            LocalizationService.Get);
     }
 
     private void UnregisterGlobalHotkey()
     {
         IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        _hotkeyService.UnregisterAll(hwnd);
+        _hotkeyCoordinator.UnregisterAll(hwnd);
     }
-
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == NativeMethods.WM_POWERBROADCAST)
@@ -682,40 +657,21 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
         if (msg == NativeMethods.WM_HOTKEY)
         {
-            if (AppSettings.SuppressHotkeysInFullscreen && _gameFullscreenService.IsGameOrFullscreenForeground())
-            {
-                handled = true;
-                return IntPtr.Zero;
-            }
-
             int hotkeyId = wParam.ToInt32();
-
-            // Check if we have a visible owned window
-            if (HasVisibleOwnedWindow())
-            {
-                // Check if this is an allowed command hotkey
-                if (_hotkeyService.TryGetCommand(hotkeyId, out HotkeyCommand command) &&
-                    AllowedHotkeysWithOwnedWindows.Contains(command))
-                {
-                    // Allow it - fall through to normal handling
-                }
-                else
-                {
-                    handled = true;
-                    return IntPtr.Zero;
-                }
-            }
-
-            // Handle command hotkey
-            if (_hotkeyService.TryGetCommand(hotkeyId, out HotkeyCommand cmd))
+            if (_hotkeyCoordinator.TryResolveInvocation(
+                hotkeyId,
+                AppSettings,
+                _gameFullscreenService.IsGameOrFullscreenForeground(),
+                HasVisibleOwnedWindow(),
+                out HotkeyCommand cmd))
             {
                 ExecuteHotkeyCommand(cmd);
-                handled = true;
             }
+            handled = true;
+            return IntPtr.Zero;
         }
         return IntPtr.Zero;
     }
-
     private void ExecuteHotkeyCommand(HotkeyCommand command)
     {
         if (HotkeyService.TryGetContextNumber(command, out int contextNumber))
@@ -885,36 +841,8 @@ public partial class MainWindow : Window, ISettingsWindowContext
         return GetTargetScreenMetrics(settings.MonitorIndex, settings.MonitorDeviceName);
     }
 
-    private (Rect WorkArea, Rect Bounds) GetTargetScreenMetrics(int monitorIndex, string? monitorDeviceName = null)
-    {
-        var screen = GetTargetScreen(monitorIndex, monitorDeviceName);
-
-        // Р•СЃР»Рё СЌРєСЂР°РЅ РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј PrimaryScreen. Р•СЃР»Рё Рё РµРіРѕ РЅРµС‚, РёСЃРїРѕР»СЊР·СѓРµРј СЃРёСЃС‚РµРјРЅС‹Рµ РїР°СЂР°РјРµС‚СЂС‹.
-        var primary = Screen.PrimaryScreen;
-        var drawingWorkArea = screen?.WorkingArea ?? primary?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, (int)SystemParameters.PrimaryScreenWidth, (int)SystemParameters.PrimaryScreenHeight);
-        var drawingBounds = screen?.Bounds ?? primary?.Bounds ?? new System.Drawing.Rectangle(0, 0, (int)SystemParameters.PrimaryScreenWidth, (int)SystemParameters.PrimaryScreenHeight);
-
-        // Р•СЃР»Рё РјС‹ СѓРїР°Р»Рё РІ fallback С‡РµСЂРµР· SystemParameters, С‚Рѕ Р·РЅР°С‡РµРЅРёСЏ СѓР¶Рµ РІ DIP-Р°С…, Рё РґРµР»РёС‚СЊ РЅР° DPI РЅРµ РЅСѓР¶РЅРѕ.
-        // Р•СЃР»Рё Р¶Рµ РјС‹ РІР·СЏР»Рё Р·РЅР°С‡РµРЅРёСЏ РёР· Screen (System.Drawing), С‚Рѕ РѕРЅРё РІ РїРёРєСЃРµР»СЏС… Рё С‚СЂРµР±СѓСЋС‚ РґРµР»РµРЅРёСЏ.
-        bool isFromSystemParameters = (screen == null && primary == null);
-        double dpi = isFromSystemParameters
-            ? 1.0
-            : TaskbarGeometryHelper.GetMonitorDpiScale(screen, _cachedDpi);
-
-        return (
-            new Rect(
-                TaskbarGeometryHelper.PixelsToDips(drawingWorkArea.Left, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingWorkArea.Top, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingWorkArea.Width, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingWorkArea.Height, dpi)),
-            new Rect(
-                TaskbarGeometryHelper.PixelsToDips(drawingBounds.Left, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingBounds.Top, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingBounds.Width, dpi),
-                TaskbarGeometryHelper.PixelsToDips(drawingBounds.Height, dpi))
-        );
-    }
-
+    private (Rect WorkArea, Rect Bounds) GetTargetScreenMetrics(int monitorIndex, string? monitorDeviceName = null) =>
+        _positioningCoordinator.GetTargetScreenMetrics(monitorIndex, monitorDeviceName, _cachedDpi);
     private (double X, double Y) GetDockCoordinates(bool hide)
     {
         return GetDockCoordinates(hide, AppSettings);
@@ -922,12 +850,6 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
     private (double X, double Y) GetDockCoordinates(bool hide, AppSettings settings)
     {
-        var metrics = GetTargetScreenMetrics(settings.MonitorIndex, settings.MonitorDeviceName);
-        var workArea = metrics.WorkArea;
-        var bounds = metrics.Bounds;
-
-        // РСЃРїРѕР»СЊР·СѓРµРј Р·Р°РґР°РЅРЅС‹Рµ РѕРіСЂР°РЅРёС‡РµРЅРёСЏ RootBorder РІРјРµСЃС‚Рѕ ActualWidth/ActualHeight, 
-        // С‚Р°Рє РєР°Рє Actual-СЃРІРѕР№СЃС‚РІР° РјРѕРіСѓС‚ Р±С‹С‚СЊ СѓСЃС‚Р°СЂРµРІС€РёРјРё РІРѕ РІСЂРµРјСЏ СЃРјРµРЅС‹ РѕСЂРёРµРЅС‚Р°С†РёРё (SizeToContent СЃСЂР°Р±Р°С‚С‹РІР°РµС‚ РЅРµ РјРіРЅРѕРІРµРЅРЅРѕ).
         double width = (RootBorder != null && RootBorder.MinWidth > 0)
             ? RootBorder.MinWidth + RootBorder.Margin.Left + RootBorder.Margin.Right
             : ActualWidth;
@@ -935,7 +857,6 @@ public partial class MainWindow : Window, ISettingsWindowContext
             ? RootBorder.MinHeight + RootBorder.Margin.Top + RootBorder.Margin.Bottom
             : ActualHeight;
 
-        // Р•СЃР»Рё РІСЃРµ РµС‰Рµ 0, РїСЂРѕР±СѓРµРј Р·Р°РїСѓСЃС‚РёС‚СЊ Measure
         if ((width <= 0 || height <= 0) && RootBorder != null)
         {
             RootBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -943,20 +864,8 @@ public partial class MainWindow : Window, ISettingsWindowContext
             height = RootBorder.DesiredSize.Height + RootBorder.Margin.Top + RootBorder.Margin.Bottom;
         }
 
-        // Р—Р°С‰РёС‚Р° РѕС‚ РЅСѓР»РµРІС‹С… СЂР°Р·РјРµСЂРѕРІ
-        if (width <= 0) width = 200;
-        if (height <= 0) height = 50;
-
-        return PanelPositionHelper.GetDockCoordinates(
-            settings.Edge,
-            workArea,
-            bounds,
-            width,
-            height,
-            TopPanelVisibleOffset,
-            hide);
+        return _positioningCoordinator.CalculateDockCoordinates(settings, width, height, hide, _cachedDpi, TopPanelVisibleOffset);
     }
-
     private bool _isPositioning = false;
     private void PositionWindowImmediately(bool shown)
     {
@@ -1477,7 +1386,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
         bool hasUnifiedButtons = UnifiedButtonsPanel.Children.Count > 0;
 
-        // Р Р°Р·РґРµР»РёС‚РµР»Рё
+        // Разделители
         SepSystem.Visibility = hasUnifiedButtons ? Visibility.Visible : Visibility.Collapsed;
         SepAppSettings.Visibility = hasUnifiedButtons ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1887,7 +1796,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
         await _settingsService.SaveElementAsync(updated, removeId);
         RefreshPanel();
         
-        // Р•СЃР»Рё СЌС‚Рѕ РІРµР±-СЌР»РµРјРµРЅС‚ Рё РёРєРѕРЅРєР° РЅРµ Р·Р°РґР°РЅР° вЂ” РїС‹С‚Р°РµРјСЃСЏ СЃРєР°С‡Р°С‚СЊ favicon
+        // Если это веб-элемент и иконка не задана — пытаемся скачать favicon
         if (updated.ActionType == nameof(ActionType.Web) &&
             string.IsNullOrEmpty(updated.ImagePath) &&
             (string.IsNullOrEmpty(updated.Icon) || updated.Icon == "\uF45B"))
@@ -2199,100 +2108,11 @@ public partial class MainWindow : Window, ISettingsWindowContext
     }
 
 
-    private void StartIptvBackgroundRefresh()
-    {
-        if (_iptvRefreshStarted) return;
-        _iptvRefreshStarted = true;
-        CancellationToken token = _startupCts.Token;
-        _ = Task.Run(async () =>
-        {
-            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
-            try
-            {
-                await RefreshIptvSourcesAsync(null, initializeMissing: true, token);
-                while (await timer.WaitForNextTickAsync(token))
-                {
-                    await RefreshIptvSourcesAsync(null, initializeMissing: false, token);
-                }
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-            }
-        });
-    }
+    private void StartIptvBackgroundRefresh() =>
+        _iptvRefreshCoordinator.Start(_startupCts.Token);
 
-    internal void QueueIptvSourceRefresh(HashSet<string> sourceIds)
-    {
-        if (sourceIds.Count == 0) return;
-        CancellationToken token = _startupCts.Token;
-        _ = Task.Run(() => RefreshIptvSourcesAsync(sourceIds, initializeMissing: false, token));
-    }
-
-    private async Task RefreshIptvSourcesAsync(HashSet<string>? sourceIds, bool initializeMissing, CancellationToken token)
-    {
-        try
-        {
-            await _iptvRefreshGate.WaitAsync(token);
-            try
-            {
-                var settings = _settingsService.Settings.Iptv;
-                if (sourceIds is null && !initializeMissing && !settings.AutoUpdateEnabled) return;
-
-                var store = new IptvPlayer.IptvPlayerStore();
-                if (initializeMissing) store.ProtectLegacyFiles();
-                using var service = new IptvPlayer.IptvPlaylistService(store);
-                bool autoUpdate = sourceIds is null && service.IsAutoUpdateDue(settings);
-                var sources = settings.Sources.Where(source => source.IsEnabled &&
-                    (sourceIds?.Contains(source.Id) == true ||
-                        (autoUpdate && source.Kind == IptvPlayer.IptvSourceKind.Url) ||
-                        (initializeMissing && (store.LoadCache(source.Id) is not { } cache ||
-                            cache.SourceHash != source.ContentRevision)))).ToList();
-                if (sources.Count == 0) return;
-
-                foreach (var source in sources)
-                {
-                    token.ThrowIfCancellationRequested();
-                    await service.RefreshSourceAsync(source, token);
-                }
-                token.ThrowIfCancellationRequested();
-
-                _settingsService.UpdateSettings(current =>
-                {
-                    var refreshedSources = sources.ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
-                    foreach (var source in current.Iptv.Sources)
-                    {
-                        if (!refreshedSources.TryGetValue(source.Id, out var refreshed) ||
-                            source.ContentRevision != refreshed.ContentRevision)
-                        {
-                            continue;
-                        }
-
-                        source.LastRefreshedUtc = refreshed.LastRefreshedUtc;
-                        source.LastStatus = refreshed.LastStatus;
-                        source.LastErrorMessage = refreshed.LastErrorMessage;
-                        source.ChannelCount = refreshed.ChannelCount;
-                    }
-                    if (autoUpdate && sources.Any(source => source.Kind == IptvPlayer.IptvSourceKind.Url))
-                    {
-                        current.Iptv.LastAutoUpdateUtc = DateTime.UtcNow;
-                    }
-                });
-                await _settingsService.SaveAsync();
-            }
-            finally
-            {
-                _iptvRefreshGate.Release();
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            Logger.Log(ex);
-        }
-    }
-
+    internal void QueueIptvSourceRefresh(HashSet<string> sourceIds) =>
+        _ = _iptvRefreshCoordinator.QueueSourcesAsync(sourceIds, _startupCts.Token);
     protected override void OnClosed(EventArgs e)
     {
         try

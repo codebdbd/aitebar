@@ -183,23 +183,35 @@ public partial class TelegramPostEditorWindow
         TxtEditorPlaceholder.Visibility = string.IsNullOrWhiteSpace(TelegramDocumentSerializer.ExtractPlainText(_currentPost))
             ? Visibility.Visible : Visibility.Collapsed;
         TxtCharCounter.Text = $"{preview.Content.Text.Length} / {limit}";
-        EditorValidation.Text = _currentPost.DeletedUtc.HasValue
-            ? LocalizationService.Get("TelegramComposer_RestoreToPublish")
-            : isEmpty ? LocalizationService.Get("TelegramPostEditor_EmptyPostHint") : string.Join(Environment.NewLine, preview.Validation.Errors);
-        EditorValidation.Foreground = (System.Windows.Media.Brush)FindResource(isEmpty || preview.Validation.IsValid ? "ComposerMuted" : "ComposerError");
+        if (_currentPost.DeletedUtc.HasValue)
+        {
+            EditorValidation.Text = LocalizationService.Get("TelegramComposer_RestoreToPublish");
+            EditorValidation.Foreground = (System.Windows.Media.Brush)FindResource("ComposerMuted");
+            EditorValidation.Visibility = Visibility.Visible;
+        }
+        else if (!preview.Validation.IsValid && !isEmpty)
+        {
+            EditorValidation.Text = string.Join(Environment.NewLine, preview.Validation.Errors);
+            EditorValidation.Foreground = (System.Windows.Media.Brush)FindResource("ComposerError");
+            EditorValidation.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            EditorValidation.Text = string.Empty;
+            EditorValidation.Visibility = Visibility.Collapsed;
+        }
         UpdatePublicationControls();
 
         if (PreviewPane.Visibility != Visibility.Visible) return;
         TxtPreviewChannel.Text = LocalizationService.Get("TelegramComposer_MessagePreview");
-        TxtPreviewSubtitle.Text = LocalizationService.Get("TelegramComposer_ApproximatePreview");
+        TxtPreviewSubtitle.Text = string.Empty;
+        TxtPreviewSubtitle.Visibility = Visibility.Collapsed;
         FlowDocument document = TelegramDocumentSerializer.ToFlowDocument(_currentPost);
         document.FontSize = 14;
         document.FontFamily = PostEditorRichTextBox.FontFamily;
         document.TextAlignment = TextAlignment.Left;
         if (_currentPost.IncludePublishTitle && !string.IsNullOrWhiteSpace(_currentPost.PublishTitle))
             document.Blocks.InsertBefore(document.Blocks.FirstBlock!, new Paragraph(new Bold(new Run(_currentPost.PublishTitle.Trim()))));
-        if (isEmpty)
-            document.Blocks.Add(new Paragraph(new Run(LocalizationService.Get("TelegramPostEditor_PreviewEmpty"))));
         PreviewDocument.Document = document;
         PreviewButtonsList.ItemsSource = preview.Buttons;
         if (_previewMediaDirty)
