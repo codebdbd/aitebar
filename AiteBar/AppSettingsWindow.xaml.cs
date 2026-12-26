@@ -92,7 +92,6 @@ public partial class AppSettingsWindow : DarkWindow
         _activationDelaySelectionChanged = false;
         _isLoadingSettings = false;
         RefreshLocalizedUi();
-        InitializeTelegramSettings();
         InitializeIptvSettings();
         RefreshSettingsListPicker();
         Closed += (_, _) =>
@@ -167,14 +166,11 @@ public partial class AppSettingsWindow : DarkWindow
             return;
         }
 
-        if (section is AppSettingsSection.AiProviders or AppSettingsSection.Telegram or AppSettingsSection.Iptv or AppSettingsSection.SavedPrompts or AppSettingsSection.RssFeeds)
+        if (section is AppSettingsSection.AiProviders or AppSettingsSection.Iptv)
         {
             SettingsListPicker.SelectedIndex = (int)(section switch
             {
-                AppSettingsSection.Telegram => SettingsListKind.TelegramPublishing,
                 AppSettingsSection.Iptv => SettingsListKind.Iptv,
-                AppSettingsSection.SavedPrompts => SettingsListKind.Prompts,
-                AppSettingsSection.RssFeeds => SettingsListKind.Rss,
                 _ => SettingsListKind.Ai
             });
             sectionIndex = (int)AppSettingsSection.AiProviders;
@@ -238,7 +234,6 @@ public partial class AppSettingsWindow : DarkWindow
         (ChkShowPresetPromptBuilder, UtilityButtonCatalog.PromptBuilder),
         (ChkShowPresetZenEditor, UtilityButtonCatalog.ZenEditor),
         (ChkShowPresetAiteProfiles, UtilityButtonCatalog.AiteProfiles),
-        (ChkShowPresetTelegramPostEditor, UtilityButtonCatalog.TelegramPostEditor),
         (ChkShowPresetIptvPlayer, UtilityButtonCatalog.IptvPlayer)
     ];
 
@@ -295,7 +290,6 @@ public partial class AppSettingsWindow : DarkWindow
         SortQuickToolRows();
         BuildAiConnectionRows();
         UpdateAiDependentQuickToolAvailability();
-        RefreshTelegramSettingsLists();
         RefreshSettingsListPicker();
         UpdateAboutVersionText();
     }
@@ -322,7 +316,6 @@ public partial class AppSettingsWindow : DarkWindow
         (QuickToolRowPromptBuilder, "QuickTool_PromptBuilder_Title"),
         (QuickToolRowZenEditor, "QuickTool_ZenEditor_Title"),
         (QuickToolRowAiteProfiles, "QuickTool_AiteProfiles_Title"),
-        (QuickToolRowTelegramPostEditor, "QuickTool_TelegramPostEditor_Title"),
         (QuickToolRowIptvPlayer, "QuickTool_IptvPlayer_Title")
     ];
 
@@ -693,7 +686,6 @@ public partial class AppSettingsWindow : DarkWindow
             (ChkShowPresetPromptBuilder, "Tool_PromptBuilder"),
             (ChkShowPresetZenEditor, "Tool_ZenEditor"),
             (ChkShowPresetAiteProfiles, "Tool_AiteProfiles"),
-            (ChkShowPresetTelegramPostEditor, "Tool_TelegramPostEditor"),
             (ChkClipboardManagerPersistHistory, "ClipboardManager_PersistHistorySetting")
         ];
         foreach ((CheckBox checkBox, string resourceKey) in utilitySwitches)
@@ -716,8 +708,7 @@ public partial class AppSettingsWindow : DarkWindow
             (HotkeyTextProcessing, "Tool_TextProcessing"),
             (HotkeyPromptBuilder, "Tool_PromptBuilder"),
             (HotkeyZenEditor, "Tool_ZenEditor"),
-            (HotkeyAiteProfiles, "Tool_AiteProfiles"),
-            (HotkeyTelegramPostEditor, "Tool_TelegramPostEditor")
+            (HotkeyAiteProfiles, "Tool_AiteProfiles")
         ];
         foreach ((HotkeyCaptureBox captureBox, string resourceKey) in hotkeyFields)
         {
@@ -744,7 +735,6 @@ public partial class AppSettingsWindow : DarkWindow
         yield return HotkeyPromptBuilder;
         yield return HotkeyZenEditor;
         yield return HotkeyAiteProfiles;
-        yield return HotkeyTelegramPostEditor;
         yield return HotkeyIptvPlayer;
     }
 
@@ -926,7 +916,6 @@ public partial class AppSettingsWindow : DarkWindow
         HotkeyBinding promptBuilderBinding,
         HotkeyBinding zenEditorBinding,
         HotkeyBinding aiteProfilesBinding,
-        HotkeyBinding telegramPostEditorBinding,
         HotkeyBinding iptvPlayerBinding)
     {
         var registrations = new (string Name, HotkeyBinding Binding)[]
@@ -945,7 +934,6 @@ public partial class AppSettingsWindow : DarkWindow
             (LocalizationService.Get("Tool_PromptBuilder"), promptBuilderBinding),
             (LocalizationService.Get("Tool_ZenEditor"), zenEditorBinding),
             (LocalizationService.Get("Tool_AiteProfiles"), aiteProfilesBinding),
-            (LocalizationService.Get("Tool_TelegramPostEditor"), telegramPostEditorBinding),
             (LocalizationService.Get("Tool_IptvPlayer"), iptvPlayerBinding)
         };
 
@@ -1035,7 +1023,6 @@ public partial class AppSettingsWindow : DarkWindow
         HotkeyPromptBuilder.SetBinding(_settings.PromptBuilderHotkey);
         HotkeyZenEditor.SetBinding(_settings.ZenEditorHotkey);
         HotkeyAiteProfiles.SetBinding(_settings.AiteProfilesHotkey);
-        HotkeyTelegramPostEditor.SetBinding(_settings.TelegramPostEditorHotkey);
         HotkeyIptvPlayer.SetBinding(_settings.IptvPlayerHotkey);
 
         SelectSegmentByTag(_settings.Edge.ToString(), SegEdgeTop, SegEdgeBottom, SegEdgeLeft, SegEdgeRight);
@@ -1919,10 +1906,12 @@ public partial class AppSettingsWindow : DarkWindow
         _selectedUiCulture = LocalizationService.NormalizeCultureName(selectedCulture);
         _settings.UiCulture = _selectedUiCulture;
         LocalizationService.ApplyCulture(_selectedUiCulture);
-        _mainWindow.GetSettingsService().NormalizeAppState();
+        var settingsService = _mainWindow.GetSettingsService();
+        settingsService.UpdateSettings(settings => settings.UiCulture = _selectedUiCulture);
+        settingsService.NormalizeAppState();
         try
         {
-            await _mainWindow.GetSettingsService().SaveAsync();
+            await settingsService.SaveAsync();
         }
         catch (Exception ex)
         {
@@ -1961,10 +1950,9 @@ public partial class AppSettingsWindow : DarkWindow
         HotkeyBinding promptBuilderBinding = HotkeyPromptBuilder.GetBinding();
         HotkeyBinding zenEditorBinding = HotkeyZenEditor.GetBinding();
         HotkeyBinding aiteProfilesBinding = HotkeyAiteProfiles.GetBinding();
-        HotkeyBinding telegramPostEditorBinding = HotkeyTelegramPostEditor.GetBinding();
         HotkeyBinding iptvPlayerBinding = HotkeyIptvPlayer.GetBinding();
 
-        if (!ValidateHotkeyBindings(nextBinding, previousBinding, addButtonBinding, fileSorterBinding, iconConverterBinding, quickNoteBinding, colorPickerBinding, timerStopwatchBinding, qrCodeGeneratorBinding, clipboardManagerBinding, textProcessingBinding, promptBuilderBinding, zenEditorBinding, aiteProfilesBinding, telegramPostEditorBinding, iptvPlayerBinding))
+        if (!ValidateHotkeyBindings(nextBinding, previousBinding, addButtonBinding, fileSorterBinding, iconConverterBinding, quickNoteBinding, colorPickerBinding, timerStopwatchBinding, qrCodeGeneratorBinding, clipboardManagerBinding, textProcessingBinding, promptBuilderBinding, zenEditorBinding, aiteProfilesBinding, iptvPlayerBinding))
         {
             NavigateToSection(AppSettingsSection.Hotkeys);
             return;
@@ -2002,7 +1990,6 @@ public partial class AppSettingsWindow : DarkWindow
             settings.PromptBuilderHotkey = promptBuilderBinding;
             settings.ZenEditorHotkey = zenEditorBinding;
             settings.AiteProfilesHotkey = aiteProfilesBinding;
-            settings.TelegramPostEditorHotkey = telegramPostEditorBinding;
             settings.IptvPlayerHotkey = iptvPlayerBinding;
 
             settings.Iptv = iptv.Settings;
@@ -2087,7 +2074,6 @@ public partial class AppSettingsWindow : DarkWindow
         {
             failedHotkeys = await _mainWindow.SaveAppSettings();
             settingsWritten = true;
-            SaveTelegramListDraft();
         }
         catch (Exception ex)
         {

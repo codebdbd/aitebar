@@ -136,11 +136,6 @@ internal static class UtilityButtonCatalog
         settings => settings.ShowPresetAiteProfiles,
         (settings, visible) => settings.ShowPresetAiteProfiles = visible);
 
-    public static UtilityButtonDefinition TelegramPostEditor { get; } = new(
-        "TelegramPostEditor", "\uF69A", UtilityIconColors.TextWorkspace, "Main_TelegramPostEditorTooltip",
-        settings => settings.ShowPresetTelegramPostEditor,
-        (settings, visible) => settings.ShowPresetTelegramPostEditor = visible);
-
     public static UtilityButtonDefinition IptvPlayer { get; } = new(
         "IptvPlayer", "\uEDC3", UtilityIconColors.ScreenCapture, "Main_IptvPlayerTooltip",
         settings => settings.ShowPresetIptvPlayer,
@@ -169,7 +164,6 @@ internal static class UtilityButtonCatalog
         PromptBuilder,
         ZenEditor,
         AiteProfiles,
-        TelegramPostEditor,
         IptvPlayer
     ];
 

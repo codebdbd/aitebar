@@ -35,7 +35,10 @@ internal static class TextProcessingModelPolicy
                 "llama-4-maverick",
                 "qwen3-32b",
                 "qwen-3-32b",
-                "gpt-oss-120b"
+                "gpt-oss-120b",
+                "qwen-3-235b",
+                "llama3.1-8b",
+                "llama-3.1-8b"
             ],
             ["groq"] =
             [
@@ -44,14 +47,20 @@ internal static class TextProcessingModelPolicy
                 "llama-4-maverick",
                 "qwen3-32b",
                 "qwen-3-32b",
-                "gpt-oss-120b"
+                "gpt-oss-120b",
+                "llama-4-scout",
+                "kimi-k2",
+                "gpt-oss-20b",
+                "llama-3.1-8b"
             ],
             ["mistral"] =
             [
                 "mistral-large",
                 "mistral-medium",
                 "mistral-small",
-                "open-mistral-nemo"
+                "open-mistral-nemo",
+                "magistral",
+                "ministral"
             ],
             ["codestral"] =
             [
@@ -62,7 +71,9 @@ internal static class TextProcessingModelPolicy
             [
                 "gemini-2.5-flash",
                 "gemini-2.5-pro",
-                "gemini-2.0-flash"
+                "gemini-2.0-flash",
+                "gemini-3",
+                "gemma-3"
             ],
             ["nvidia"] =
             [
@@ -77,7 +88,12 @@ internal static class TextProcessingModelPolicy
                 "deepseek",
                 "qwen",
                 "gemini",
-                "mistral"
+                "mistral",
+                "gpt-oss",
+                "gemma",
+                "nemotron",
+                "glm",
+                "llama-3"
             ],
             ["sambanova"] =
             [
@@ -121,7 +137,11 @@ internal static class TextProcessingModelPolicy
                 "gpt-oss",
                 "deepseek",
                 "qwen",
-                "gemma"
+                "gemma",
+                "llama",
+                "mistral",
+                "kimi",
+                "glm"
             ]
         };
 
@@ -154,6 +174,11 @@ internal static class TextProcessingModelPolicy
                 identity.Contains(marker, StringComparison.OrdinalIgnoreCase)))
         {
             return TextProcessingModelTier.Unsupported;
+        }
+
+        if (string.Equals(model.ProviderId, "custom", StringComparison.OrdinalIgnoreCase))
+        {
+            return TextProcessingModelTier.CertifiedAutomatic;
         }
 
         if (CertifiedModelMarkers.TryGetValue(model.ProviderId, out string[]? markers) &&

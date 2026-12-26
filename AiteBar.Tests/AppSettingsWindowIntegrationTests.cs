@@ -50,8 +50,9 @@ public sealed class AppSettingsWindowIntegrationTests
         Assert.Contains("private async void CmbLanguage_SelectionChanged", settingsCode);
         Assert.Contains("_selectedUiCulture = LocalizationService.NormalizeCultureName(selectedCulture);", settingsCode);
         Assert.Contains("_settings.UiCulture = _selectedUiCulture;", settingsCode);
-        Assert.Contains("_mainWindow.GetSettingsService().NormalizeAppState();", settingsCode);
-        Assert.Contains("await _mainWindow.GetSettingsService().SaveAsync();", settingsCode);
+        Assert.Contains("settingsService.UpdateSettings(settings => settings.UiCulture = _selectedUiCulture);", settingsCode);
+        Assert.Contains("settingsService.NormalizeAppState();", settingsCode);
+        Assert.Contains("await settingsService.SaveAsync();", settingsCode);
         Assert.Contains("LocalizationService.EnsureAppliedCulture();", settingsCode);
         Assert.Contains("LocalizationService.RefreshLocalizedBindings(this);", settingsCode);
         Assert.Contains("string language = _selectedUiCulture;", settingsCode);

@@ -1,8 +1,7 @@
 using System.Globalization;
+using System.IO;
 using System.Text;
 using AiteBar.IptvPlayer;
-using AiteBar.TelegramPostEditor.Models;
-using AiteBar.TelegramPostEditor.Services;
 using DataGrid = System.Windows.Controls.DataGrid;
 using DataGridCell = System.Windows.Controls.DataGridCell;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
@@ -49,7 +48,6 @@ public partial class AppSettingsWindow
                     failures.Add(row.Line.ToString(CultureInfo.CurrentCulture));
                 }
             }
-            RefreshAdditionalRows();
             var result = LocalizationService.Format("SettingsLists_ImportResult", added, skipped, failures.Count);
             if (updated > 0) result += Environment.NewLine + LocalizationService.Format("SettingsLists_UpdatedCount", updated);
             if (failures.Count > 0)
@@ -90,18 +88,6 @@ public partial class AppSettingsWindow
         actions.Children.Add(cancel);
         actions.Children.Add(import);
         panel.Children.Add(actions);
-        var defaultBot = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
-        var botOptions = _telegramBots.Select(bot => new KeyValuePair<string, string>(bot.Id, bot.DisplayName)).ToList();
-        if (kind == SettingsListKind.TelegramPublishing && botOptions.Count > 0)
-        {
-            DockPanel.SetDock(defaultBot, Dock.Top);
-            botOptions.Insert(0, new KeyValuePair<string, string>("", Locale("SettingsLists_UseDefaultBot")));
-            defaultBot.ItemsSource = botOptions;
-            defaultBot.DisplayMemberPath = "Value";
-            defaultBot.SelectedValuePath = "Key";
-            defaultBot.SelectedIndex = botOptions.Count == 2 ? 1 : 0;
-            panel.Children.Add(defaultBot);
-        }
         var grid = new DataGrid
         {
             AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
@@ -134,16 +120,10 @@ public partial class AppSettingsWindow
         grid.Columns.Add(new DataGridTextColumn { Header = Locale("SettingsLists_Line"), Binding = new System.Windows.Data.Binding(nameof(ImportPreviewRow.Line)), IsReadOnly = true });
         grid.Columns.Add(new DataGridTextColumn { Header = Locale("SettingsLists_Name"), Binding = new System.Windows.Data.Binding(nameof(ImportPreviewRow.Name)), IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         grid.Columns.Add(new DataGridTextColumn { Header = Locale("SettingsLists_Status"), Binding = new System.Windows.Data.Binding(nameof(ImportPreviewRow.Status)), IsReadOnly = true });
-        string[] ValuesWithDefaultBot(string[] values, object? target)
-        {
-            if (kind != SettingsListKind.TelegramPublishing || target is not null || Cell(values, 2).Length > 0 ||
-                defaultBot.SelectedValue is not string id || id.Length == 0) return values;
-            return [Cell(values, 0), Cell(values, 1), id, Cell(values, 3)];
-        }
         void Rate(ImportPreviewRow item)
         {
             item.Target = FindImportTarget(kind, item.Row.Values);
-            item.Valid = IsValidImport(kind, ValuesWithDefaultBot(item.Row.Values, item.Target), item.Target);
+            item.Valid = IsValidImport(kind, item.Row.Values, item.Target);
             item.Status = Locale(!item.Valid ? "SettingsLists_Error" :
                 item.Target is null ? "SettingsLists_New" : "SettingsLists_SelectToUpdate");
         }
@@ -156,13 +136,6 @@ public partial class AppSettingsWindow
         }).ToList();
         grid.ItemsSource = preview;
         grid.SelectionChanged += (_, _) => edit.IsEnabled = grid.SelectedItem is ImportPreviewRow;
-        defaultBot.SelectionChanged += (_, _) =>
-        {
-            grid.CommitEdit();
-            grid.CommitEdit();
-            foreach (ImportPreviewRow item in preview) Rate(item);
-            grid.Items.Refresh();
-        };
         edit.Click += (_, _) =>
         {
             grid.CommitEdit();
@@ -186,8 +159,6 @@ public partial class AppSettingsWindow
                 new DarkDialog(Locale("SettingsLists_InvalidEntry")) { Owner = dialog }.ShowDialog();
                 return;
             }
-            foreach (ImportPreviewRow item in requested)
-                item.Row = new SettingsListTextFormat.Row(item.Line, ValuesWithDefaultBot(item.Row.Values, item.Target));
             selected = requested;
             dialog.DialogResult = true;
         };
@@ -200,7 +171,6 @@ public partial class AppSettingsWindow
     {
         string name = Cell(values, 0);
         string value = Cell(values, 1);
-        string address = IsTelegramAddress(value) ? TelegramChannelService.NormalizeChannelIdentifier(value) : "";
         return kind switch
         {
             SettingsListKind.Ai => SingleMatch(_aiConnections, item => item.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase)),
@@ -211,14 +181,6 @@ public partial class AppSettingsWindow
                         item.Location == IptvPlaylistParser.MaskSensitiveUrl(value) &&
                         _iptvStore?.ReadSecretLocation(item.SourceStorageId) == value))
                 : null,
-            SettingsListKind.TelegramBots => value.Length > 0
-                ? SingleMatch(_telegramBots, item => item.TelegramBotId?.ToString(CultureInfo.InvariantCulture) == value) : null,
-            SettingsListKind.TelegramPublishing => address.Length > 0 ? SingleMatch(_telegramChannels, item =>
-                ChannelAddress(item).Equals(address, StringComparison.OrdinalIgnoreCase) ||
-                ("@" + item.Username).Equals(address, StringComparison.OrdinalIgnoreCase)) : null,
-            SettingsListKind.TelegramReading => SingleMatch(_sourceLists[kind], item => item.Value.Equals(address, StringComparison.OrdinalIgnoreCase)),
-            SettingsListKind.Rss => SingleMatch(_sourceLists[kind], item => item.Value == value),
-            SettingsListKind.Prompts => SingleMatch(_sourceLists[kind], item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)),
             _ => null
         };
     }
@@ -238,13 +200,6 @@ public partial class AppSettingsWindow
             SettingsListKind.Ai => ValidateImportedAi(name, value, values, target as AiConnectionSettings),
             SettingsListKind.Iptv => name.Length > 0 && TryIptvKind(Cell(values, 2), out var sourceKind) &&
                 (target is not null || ValidIptvLocation(value, sourceKind)),
-            SettingsListKind.Prompts => name.Length > 0 && value.Length > 0,
-            SettingsListKind.TelegramBots => (value.Length == 0 || long.TryParse(value, CultureInfo.InvariantCulture, out long id) && id > 0) &&
-                (Cell(values, 2).Length > 0 || target is BotAccount && name.Length > 0),
-            SettingsListKind.TelegramReading => IsTelegramAddress(value),
-            SettingsListKind.TelegramPublishing => IsTelegramAddress(value) &&
-                FindImportBot(Cell(values, 2), (target as ChannelAccount)?.BotId) is not null,
-            SettingsListKind.Rss => TryWebUri(value, out _),
             _ => false
         };
     }
@@ -265,49 +220,24 @@ public partial class AppSettingsWindow
             existing is not null && provider.Id == existing.ProviderId && endpoint == existing.CustomBaseUrl;
     }
 
-    private BotAccount? FindImportBot(string value, string? existingId) => value.Length == 0
-        ? existingId is null ? SingleMatch(_telegramBots, _ => true) : _telegramBots.FirstOrDefault(bot => bot.Id == existingId)
-        : SingleMatch(_telegramBots, bot => bot.Id == value || bot.TelegramBotId?.ToString(CultureInfo.InvariantCulture) == value);
-
     private string[]? EditImportedValues(Window owner, SettingsListKind kind, string[] values)
     {
         ListField Field(int index, string label, bool secret = false, bool multiline = false) =>
             new(label, index < values.Length ? values[index] : "", Secret: secret, Multiline: multiline);
         ListField Enabled(int index) => new("SettingsLists_Enabled", Cell(values, index).ToLowerInvariant(), Options: ["", "true", "false"]);
-        var botOptions = new Dictionary<string, string> { [Locale("SettingsLists_DefaultOrCurrentBot")] = "" };
-        string selectedBot = botOptions.Keys.First();
-        if (kind == SettingsListKind.TelegramPublishing)
-        {
-            BotAccount? current = Cell(values, 2).Length == 0 ? null : FindImportBot(Cell(values, 2), null);
-            foreach (BotAccount bot in _telegramBots)
-            {
-                string id = bot.TelegramBotId?.ToString(CultureInfo.InvariantCulture) ?? bot.Id;
-                string label = $"{bot.DisplayName} · {id}";
-                botOptions[label] = id;
-                if (bot == current) selectedBot = label;
-            }
-        }
         ListField[] fields = kind switch
         {
             SettingsListKind.Ai => [Field(1, "SettingsLists_Provider"), Field(2, "AiSettings_BaseUrl",
                 IptvPlaylistParser.IsSensitiveUrl(Cell(values, 2))), Field(3, "SettingsLists_Token", true), Enabled(4)],
             SettingsListKind.Iptv => [Field(1, "Iptv_Location", IptvPlaylistParser.IsSensitiveUrl(Cell(values, 1))),
                 Field(2, "SettingsLists_PlaylistType"), Enabled(3)],
-            SettingsListKind.TelegramBots => [Field(1, "SettingsLists_TelegramId"), Field(2, "SettingsLists_Token", true)],
-            SettingsListKind.TelegramPublishing => [Field(1, "SettingsLists_ChannelAddress"),
-                new("SettingsLists_BotId", selectedBot, Options: [.. botOptions.Keys]), Field(3, "SettingsLists_Category")],
-            SettingsListKind.TelegramReading => [Field(1, "SettingsLists_ChannelAddress"), Field(2, "SettingsLists_Category")],
-            SettingsListKind.Rss => [Field(1, "SettingsLists_RssUrl", IptvPlaylistParser.IsSensitiveUrl(Cell(values, 1))),
-                Field(2, "SettingsLists_Category"), Enabled(3)],
-            _ => [Field(1, "SettingsLists_PromptText", multiline: true), Field(2, "SettingsLists_Category")]
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
-        var result = ShowListEditor(owner, Locale("SettingsLists_Edit"),
+        return ShowListEditor(owner, Locale("SettingsLists_Edit"),
             [Field(0, "SettingsLists_Name", IptvPlaylistParser.IsSensitiveUrl(Cell(values, 0))), .. fields]);
-        if (result is not null && kind == SettingsListKind.TelegramPublishing) result[2] = botOptions.GetValueOrDefault(result[2], "");
-        return result;
     }
 
-    internal async Task UpdateImportedRowAsync(SettingsListKind kind, string[] values, object target)
+    internal Task UpdateImportedRowAsync(SettingsListKind kind, string[] values, object target)
     {
         string name = Cell(values, 0);
         string value = Cell(values, 1);
@@ -321,28 +251,10 @@ public partial class AppSettingsWindow
                 iptv.IsEnabled = ReadEnabled(Cell(values, 3), iptv.IsEnabled);
                 RefreshIptvSourcesList();
                 break;
-            case BotAccount bot:
-                await StageBotAsync(name, value, Cell(values, 2), bot);
-                break;
-            case ChannelAccount channel:
-                string botId = FindImportBot(Cell(values, 2), channel.BotId)?.Id ?? throw new InvalidOperationException();
-                if (botId != channel.BotId)
-                    await StageChannelAsync(name, value, botId, Cell(values, 3), channel);
-                else
-                {
-                    if (name.Length > 0) channel.DisplayName = name;
-                    _telegramChannelCategories[channel.Id] = Cell(values, 3);
-                    _changedChannels.Add(channel.Id);
-                    RefreshTelegramSettingsLists();
-                }
-                break;
-            case SettingsSourceEntry source when TryCreateSource(kind, values, source, out var entry):
-                _sourceLists[kind][_sourceLists[kind].IndexOf(source)] = entry!;
-                _sourceChecks.Remove(source.Id);
-                break;
             default:
                 throw new InvalidOperationException();
         }
+        return Task.CompletedTask;
     }
 
     private string? ShowListImport(SettingsListKind kind)
@@ -485,47 +397,24 @@ public partial class AppSettingsWindow
     {
         SettingsListKind.Ai => ["SettingsLists_Name", "SettingsLists_Provider", "AiSettings_BaseUrl", "SettingsLists_Token", "SettingsLists_Enabled"],
         SettingsListKind.Iptv => ["SettingsLists_Name", "Iptv_Location", "SettingsLists_PlaylistType", "SettingsLists_Enabled"],
-        SettingsListKind.TelegramBots => ["SettingsLists_Name", "SettingsLists_TelegramId", "SettingsLists_Token"],
-        SettingsListKind.TelegramReading => ["SettingsLists_Name", "SettingsLists_ChannelAddress", "SettingsLists_Category"],
-        SettingsListKind.TelegramPublishing => ["SettingsLists_Name", "SettingsLists_ChannelAddress", "SettingsLists_BotId", "SettingsLists_Category"],
-        SettingsListKind.Rss => ["SettingsLists_Name", "SettingsLists_RssUrl", "SettingsLists_Category", "SettingsLists_Enabled"],
-        _ => ["SettingsLists_Name", "SettingsLists_PromptText", "SettingsLists_Category"]
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
-    internal async Task<bool> ImportListRowAsync(SettingsListKind kind, string[] values)
+    internal Task<bool> ImportListRowAsync(SettingsListKind kind, string[] values)
     {
-        if (FindImportTarget(kind, values) is not null) return false;
+        if (FindImportTarget(kind, values) is not null) return Task.FromResult(false);
         string name = Cell(values, 0);
         string value = Cell(values, 1);
         switch (kind)
         {
             case SettingsListKind.Ai:
-                if (_aiConnections.Any(item => item.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase))) return false;
+                if (_aiConnections.Any(item => item.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase))) return Task.FromResult(false);
                 StageAiConnection(name, value, Cell(values, 2), Cell(values, 3), ReadEnabled(Cell(values, 4)));
-                return true;
+                return Task.FromResult(true);
             case SettingsListKind.Iptv:
-                return StageIptvSource(name, value, Cell(values, 2), ReadEnabled(Cell(values, 3)));
-            case SettingsListKind.TelegramBots:
-                if (_telegramBots.Any(bot => bot.TelegramBotId?.ToString(CultureInfo.InvariantCulture) == value ||
-                    value.Length == 0 && name.Length > 0 && bot.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase))) return false;
-                await StageBotAsync(name, value, Cell(values, 2), null);
-                return true;
-            case SettingsListKind.TelegramPublishing:
-                if (!IsTelegramAddress(value)) throw new InvalidOperationException();
-                string address = TelegramChannelService.NormalizeChannelIdentifier(value);
-                if (_telegramChannels.Any(channel => ChannelAddress(channel) == address ||
-                    ("@" + channel.Username).Equals(address, StringComparison.OrdinalIgnoreCase))) return false;
-                string botId = FindImportBot(Cell(values, 2), null)?.Id ?? throw new InvalidOperationException();
-                await StageChannelAsync(name, value, botId, Cell(values, 3), null);
-                return true;
+                return Task.FromResult(StageIptvSource(name, value, Cell(values, 2), ReadEnabled(Cell(values, 3))));
             default:
-                if (name.Length == 0 && value.Length == 0) throw new InvalidOperationException();
-                if (kind == SettingsListKind.TelegramReading && !IsTelegramAddress(value) ||
-                    kind == SettingsListKind.Rss && !TryWebUri(value, out _) ||
-                    kind == SettingsListKind.Prompts && (name.Length == 0 || value.Length == 0)) throw new InvalidOperationException();
-                if (!TryCreateSource(kind, values, null, out SettingsSourceEntry? entry)) return false;
-                _sourceLists[kind].Add(entry!);
-                return true;
+                throw new ArgumentOutOfRangeException(nameof(kind));
         }
     }
 
@@ -583,12 +472,7 @@ public partial class AppSettingsWindow
                 .Select(item => new[] { item.DisplayName, item.ProviderId, PublicLocation(item.CustomBaseUrl), "", item.IsEnabled.ToString() }),
             SettingsListKind.Iptv => _iptvDraft.Sources.OrderBy(item => item.SortOrder)
                 .Select(item => new[] { item.Name, item.Kind == IptvSourceKind.InlineText ? "" : PublicLocation(item.Location), item.Kind.ToString(), item.IsEnabled.ToString() }),
-            SettingsListKind.TelegramBots => _telegramBots.Select(bot => new[] { bot.DisplayName, bot.TelegramBotId?.ToString(CultureInfo.InvariantCulture) ?? "", "" }),
-            SettingsListKind.TelegramPublishing => _telegramChannels.Select(channel => new[] { channel.DisplayName, ChannelAddress(channel),
-                _telegramBots.FirstOrDefault(bot => bot.Id == channel.BotId)?.TelegramBotId?.ToString(CultureInfo.InvariantCulture) ?? "",
-                _telegramChannelCategories.GetValueOrDefault(channel.Id, "") }),
-            SettingsListKind.Rss => _sourceLists[kind].Select(item => new[] { PublicLocation(item.Name), PublicLocation(item.Value), item.Category, item.IsEnabled.ToString() }),
-            _ => _sourceLists[kind].Select(item => new[] { item.Name, item.Value, item.Category })
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
     }
 

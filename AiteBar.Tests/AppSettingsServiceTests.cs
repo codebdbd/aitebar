@@ -407,6 +407,49 @@ public sealed class AppSettingsServiceTests
     }
 
     [Fact]
+    public async Task LoadAsync_WhenMainSettingsMissingAndBackupExists_PreservesBackupElements()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "AiteBarTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string settingsPath = Path.Combine(root, "settings.json");
+        string configPath = Path.Combine(root, "custom_buttons.json");
+
+        try
+        {
+            var initialService = new AppSettingsService(configPath, settingsPath);
+            var initialSettings = new AppSettings();
+            initialSettings.Elements.Add(new CustomElement
+            {
+                Id = "btn-backup-1",
+                Name = "Restored Button",
+                ActionType = nameof(ActionType.Web),
+                ActionValue = "https://example.com",
+                ContextId = "context-0"
+            });
+            initialService.Settings = initialSettings;
+            await initialService.SaveAsync();
+            await initialService.SaveAsync();
+
+            File.Delete(settingsPath);
+
+            var restoredService = new AppSettingsService(configPath, settingsPath);
+            await restoredService.LoadAsync();
+
+            var restoredElement = Assert.Single(restoredService.Elements);
+            Assert.Equal("btn-backup-1", restoredElement.Id);
+            Assert.Equal("Restored Button", restoredElement.Name);
+
+            var reloadedService = new AppSettingsService(configPath, settingsPath);
+            await reloadedService.LoadAsync();
+            Assert.Equal("btn-backup-1", Assert.Single(reloadedService.Elements).Id);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task LoadAsync_CorruptedSettingsFile_DoesNotThrow()
     {
         string root = Path.Combine(Path.GetTempPath(), "AiteBarTests", Guid.NewGuid().ToString("N"));
@@ -1601,5 +1644,89 @@ public sealed class AppSettingsServiceTests
         Assert.Equal("Btn", settings.Elements[0].Name);
         Assert.True(settings.Ai.FreeTierOnly);
         Assert.Equal("staging", settings.Sentry!.Environment);
+    }
+
+    [Fact]
+    public async Task GetReadOnlySnapshot_CachesUntilMutated()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "AiteBarTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string settingsPath = Path.Combine(root, "settings.json");
+        string configPath = Path.Combine(root, "custom_buttons.json");
+
+        try
+        {
+            var service = new AppSettingsService(configPath, settingsPath);
+
+            AppSettings first = service.GetReadOnlySnapshot();
+            AppSettings second = service.GetReadOnlySnapshot();
+            Assert.Same(first, second);
+
+            // Settings getter must remain an isolated clone
+            AppSettings externalClone = service.Settings;
+            Assert.NotSame(first, externalClone);
+
+            service.UpdateSettings(s => s.Edge = DockEdge.Left);
+            AppSettings afterUpdate = service.GetReadOnlySnapshot();
+            Assert.NotSame(first, afterUpdate);
+            Assert.Equal(DockEdge.Left, afterUpdate.Edge);
+            Assert.Same(afterUpdate, service.GetReadOnlySnapshot());
+
+            await service.SaveElementAsync(new CustomElement { Id = "a", Name = "A", ContextId = "context-0" });
+            AppSettings afterSaveElement = service.GetReadOnlySnapshot();
+            Assert.NotSame(afterUpdate, afterSaveElement);
+            Assert.Single(afterSaveElement.Elements);
+
+            await service.SaveElementAsync(new CustomElement { Id = "b", Name = "B", ContextId = "context-0" });
+            AppSettings afterSecondElement = service.GetReadOnlySnapshot();
+            service.ReorderElements(0, 1, "context-0");
+            AppSettings afterReorder = service.GetReadOnlySnapshot();
+            Assert.NotSame(afterSecondElement, afterReorder);
+            Assert.Equal(["b", "a"], afterReorder.Elements.Select(e => e.Id).ToArray());
+
+            await service.DeleteElementAsync("a");
+            AppSettings afterDelete = service.GetReadOnlySnapshot();
+            Assert.Single(afterDelete.Elements);
+            Assert.Equal("b", afterDelete.Elements[0].Id);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public void NormalizeAppState_PreservesArtNudeMode_AndMigratesIdeasToImages()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"aitebar_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var service = new AppSettingsService(Path.Combine(root, "config.json"), Path.Combine(root, "settings.json"));
+
+            service.UpdateSettings(s => s.PromptBuilderLastMode = (int)PromptBuilderCategory.ArtNude);
+            service.NormalizeAppState();
+            Assert.Equal((int)PromptBuilderCategory.ArtNude, service.Settings.PromptBuilderLastMode);
+
+            service.UpdateSettings(s => s.PromptBuilderLastMode = (int)PromptBuilderCategory.Ideas);
+            service.NormalizeAppState();
+            Assert.Equal((int)PromptBuilderCategory.Images, service.Settings.PromptBuilderLastMode);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+            }
+        }
     }
 }

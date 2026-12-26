@@ -151,45 +151,53 @@ jobs:
             .\installer\Build-Installer.ps1 -Configuration Release
           }
 
-      - name: Verify installer artifact
+      - name: Verify installer artifacts
         shell: pwsh
         run: |
-          $installers = Get-ChildItem .\artifacts\installer -Filter "*.exe" -File
-          if ($installers.Count -ne 1) {
-            throw "Expected exactly one installer artifact, found $($installers.Count)."
-          }
-
-          if ($installers[0].Length -le 0) {
-            throw "Installer artifact is empty: $($installers[0].FullName)"
+          $expected = @("AiteBar-Setup-win-x64.exe", "AiteBar-Setup-win-x86.exe")
+          $installers = Get-ChildItem .\artifacts\installer -Filter "*.exe" -File | Sort-Object Name
+          $actualNames = $installers | ForEach-Object { $_.Name }
+          if (($actualNames -join ",") -ne ($expected -join ",")) {
+            throw "Expected installers [$($expected -join ', ')], found [$($actualNames -join ', ')]."
           }
 
           $project = [xml](Get-Content .\AiteBar\AiteBar.csproj)
           $projectVersion = $project.Project.PropertyGroup.Version | Select-Object -First 1
-          $installerVersion = (Get-Item $installers[0].FullName).VersionInfo.ProductVersion
-          $installerVersion = if ($installerVersion) { $installerVersion.Trim() } else { "" }
-          if ($installerVersion -and $installerVersion -ne $projectVersion) {
-            throw "Installer ProductVersion $installerVersion does not match project version $projectVersion."
-          }
 
-          if ($env:AITEBAR_SIGN_CERT_PATH) {
-            $signature = Get-AuthenticodeSignature -FilePath $installers[0].FullName
-            if ($signature.Status -ne "Valid") {
-              throw "Installer signature is not valid. Status: $($signature.Status)"
+          foreach ($installer in $installers) {
+            if ($installer.Length -le 0) {
+              throw "Installer artifact is empty: $($installer.FullName)"
             }
-          }
 
-          "Installer artifact: $($installers[0].FullName) ($($installers[0].Length) bytes)"
+            $installerVersion = (Get-Item $installer.FullName).VersionInfo.ProductVersion
+            $installerVersion = if ($installerVersion) { $installerVersion.Trim() } else { "" }
+            if ($installerVersion -and $installerVersion -ne $projectVersion) {
+              throw "Installer ProductVersion $installerVersion does not match project version $projectVersion."
+            }
+
+            if ($env:AITEBAR_SIGN_CERT_PATH) {
+              $signature = Get-AuthenticodeSignature -FilePath $installer.FullName
+              if ($signature.Status -ne "Valid") {
+                throw "Installer signature is not valid for $($installer.Name). Status: $($signature.Status)"
+              }
+            }
+
+            "Installer artifact: $($installer.FullName) ($($installer.Length) bytes)"
+          }
 
       - name: Generate installer checksum
         shell: pwsh
         run: |
-          $installer = Get-ChildItem .\artifacts\installer -Filter "*.exe" -File | Select-Object -First 1
-          if (-not $installer) {
-            throw "Installer artifact not found."
+          $installers = Get-ChildItem .\artifacts\installer -Filter "*.exe" -File | Sort-Object Name
+          if ($installers.Count -eq 0) {
+            throw "Installer artifacts not found."
           }
 
-          $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName
-          "$($hash.Hash)  $($installer.Name)" | Set-Content .\artifacts\installer\SHA256SUMS.txt -Encoding ASCII
+          $lines = foreach ($installer in $installers) {
+            $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName
+            "$($hash.Hash)  $($installer.Name)"
+          }
+          $lines | Set-Content .\artifacts\installer\SHA256SUMS.txt -Encoding ASCII
 
       - name: Generate release notes
         shell: pwsh

@@ -66,6 +66,10 @@ public sealed class TextProcessingModelEligibilityTests
     [InlineData("groq", "llama-3.3-70b-versatile", TextProcessingModelTier.CertifiedAutomatic)]
     [InlineData("cerebras", "qwen-3-32b", TextProcessingModelTier.CertifiedAutomatic)]
     [InlineData("mistral", "mistral-small-latest", TextProcessingModelTier.CertifiedAutomatic)]
+    [InlineData("gemini", "gemini-3-flash-preview", TextProcessingModelTier.CertifiedAutomatic)]
+    [InlineData("custom", "my-custom-writer", TextProcessingModelTier.CertifiedAutomatic)]
+    [InlineData("custom", "whisper-large-v3", TextProcessingModelTier.Unsupported)]
+    [InlineData("custom", "text-embedding-3-small", TextProcessingModelTier.Unsupported)]
     [InlineData("groq", "new-general-chat-model", TextProcessingModelTier.ManualOnly)]
     [InlineData("groq", "ALLaM-2-7b", TextProcessingModelTier.Unsupported)]
     [InlineData("groq", "whisper-large-v3", TextProcessingModelTier.Unsupported)]
@@ -93,6 +97,18 @@ public sealed class TextProcessingModelEligibilityTests
 
         Assert.Equal([certified], automatic);
         Assert.Equal([unknown, certified], manual);
+    }
+
+    [Fact]
+    public void GatewayPolicy_AutomaticFallsBackToManualOnlyModels_WhenNoCertifiedModelsExist()
+    {
+        AiModelDescriptor unknown = Model("groq", "new-general-chat-model", "New Chat", 32_000);
+        AiModelDescriptor narrowLanguage = Model("groq", "ALLaM-2-7b", "ALLaM", 32_000);
+
+        IReadOnlyList<AiModelDescriptor> automatic =
+            AiGateway.ApplyTextProcessingModelPolicy([narrowLanguage, unknown], false);
+
+        Assert.Equal([unknown], automatic);
     }
 
     [Fact]

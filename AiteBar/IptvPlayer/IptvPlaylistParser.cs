@@ -298,6 +298,27 @@ public static class IptvPlaylistParser
         return relativeOrAbsolute;
     }
 
+    private static readonly HashSet<string> SensitiveQueryParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "token",
+        "access_token",
+        "auth",
+        "key",
+        "apikey",
+        "api_key",
+        "pass",
+        "password",
+        "secret",
+        "sig",
+        "signature",
+        "session",
+        "sid",
+        "credential",
+        "credentials",
+        "jwt",
+        "bearer"
+    };
+
     public static bool IsSensitiveUrl(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -318,16 +339,14 @@ public static class IptvPlaylistParser
         string query = uri.Query;
         if (!string.IsNullOrEmpty(query))
         {
-            if (query.Contains("token=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("key=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("auth=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("pass=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("password=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("secret=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("apikey=", StringComparison.OrdinalIgnoreCase) ||
-                query.Contains("api_key=", StringComparison.OrdinalIgnoreCase))
+            foreach (string part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
-                return true;
+                int eq = part.IndexOf('=');
+                string key = eq > 0 ? part[..eq] : part;
+                if (SensitiveQueryParameters.Contains(Uri.UnescapeDataString(key)))
+                {
+                    return true;
+                }
             }
         }
 
@@ -367,14 +386,7 @@ public static class IptvPlaylistParser
                 if (eq > 0)
                 {
                     string k = parts[i][..eq];
-                    if (k.Equals("token", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("key", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("auth", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("pass", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("password", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("secret", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("apikey", StringComparison.OrdinalIgnoreCase) ||
-                        k.Equals("api_key", StringComparison.OrdinalIgnoreCase))
+                    if (SensitiveQueryParameters.Contains(Uri.UnescapeDataString(k)))
                     {
                         parts[i] = $"{k}=***";
                     }

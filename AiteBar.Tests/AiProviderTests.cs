@@ -1328,6 +1328,75 @@ public sealed class AiProviderTests
         Assert.Equal(AiCostStatus.Paid, models.Single(m => m.ModelId == "anthropic/claude-3.5-sonnet").CostStatus);
     }
 
+    [Fact]
+    public async Task Gateway_TextProcessingAutomatic_FallsBackToManualOnlyModelWhenNoCertifiedModelsExist()
+    {
+        var credentials = new MemoryCredentialStore();
+        credentials.Write("AiteBar/AI/groq-1", "groq-key");
+        var handler = new ManualOnlyStreamHandler();
+        var settingsService = new AppSettingsService
+        {
+            Settings = new AppSettings
+            {
+                Ai = new AiSettings
+                {
+                    FreeTierOnly = true,
+                    ProviderOrder = ["groq"],
+                    Connections = [Connection("groq-1", "groq", "AiteBar/AI/groq-1")]
+                }
+            }
+        };
+        var gateway = new AiGateway(
+            settingsService,
+            new AiProviderClient(new HttpClient(handler), credentials),
+            TimeProvider.System);
+        var request = new AiChatRequest
+        {
+            Messages = [new AiChatMessage("user", "hello")],
+            RequiredCapabilities = AiCapabilities.Text,
+            RequireFreeModel = true,
+            RequireWritingModel = true,
+            RequireExactModel = false
+        };
+
+        AiGatewayStream stream = await gateway.GenerateTextProcessingStreamingAsync(request);
+        var content = new StringBuilder();
+        await foreach (string chunk in stream.Chunks)
+        {
+            content.Append(chunk);
+        }
+
+        Assert.Equal("new-general-chat-model", stream.ModelId);
+        Assert.Equal("ok", content.ToString());
+    }
+
+    private sealed class ManualOnlyStreamHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"data\":[{\"id\":\"new-general-chat-model\",\"name\":\"New General Chat\"}]}",
+                        Encoding.UTF8,
+                        "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                    Encoding.UTF8,
+                    "text/event-stream")
+            });
+        }
+    }
+
     private sealed class CaptureRequestHandler : HttpMessageHandler
     {
         public List<string> RequestedUris { get; } = [];

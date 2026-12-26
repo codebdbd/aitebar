@@ -6,21 +6,7 @@ namespace AiteBar;
 internal enum SettingsListKind
 {
     Ai,
-    Iptv,
-    TelegramBots,
-    TelegramReading,
-    TelegramPublishing,
-    Rss,
-    Prompts
-}
-
-public sealed record SettingsSourceEntry
-{
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string Name { get; init; } = "";
-    public string Value { get; init; } = "";
-    public string Category { get; init; } = "";
-    public bool IsEnabled { get; init; } = true;
+    Iptv
 }
 
 internal static partial class SettingsListTextFormat
@@ -31,11 +17,6 @@ internal static partial class SettingsListTextFormat
     {
         SettingsListKind.Ai => ["Name", "Provider", "URL", "Token", "Enabled"],
         SettingsListKind.Iptv => ["Name", "URL or path", "Type", "Enabled"],
-        SettingsListKind.TelegramBots => ["Name", "Telegram ID", "Token"],
-        SettingsListKind.TelegramReading => ["Name", "Link or Telegram ID", "Category"],
-        SettingsListKind.TelegramPublishing => ["Name", "Link or Telegram ID", "Bot", "Category"],
-        SettingsListKind.Rss => ["Name", "RSS URL", "Category", "Enabled"],
-        SettingsListKind.Prompts => ["Name", "Prompt", "Category"],
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -85,11 +66,6 @@ internal static partial class SettingsListTextFormat
                 }
             }
             if (markdown && values.All(value => IsMarkdownSeparator().IsMatch(value))) continue;
-            if (kind is SettingsListKind.TelegramReading or SettingsListKind.TelegramPublishing or SettingsListKind.Rss &&
-                order is null && values.Length == 1)
-            {
-                values = ["", values[0]];
-            }
             if (order is not null)
             {
                 var canonical = new string[columns.Length];
@@ -133,17 +109,15 @@ internal static partial class SettingsListTextFormat
             "провайдер" or "anbieter" => "Provider",
             "токен" or "api-ключ" => "Token",
             "тип" or "typ" => "Type",
-            "категория" or "категорія" or "kategorie" => "Category",
-            "бот" => "Bot",
             "текст промпта" or "текст промпту" => "Prompt",
             "включено" or "увімкнено" or "aktiv" => "Enabled",
             _ => ""
         };
         if (canonical.Length > 0) return Array.IndexOf(columns, canonical);
-        if (normalized is "ссылка" or "ссылка rss" or "ссылка или telegram id" or "ссылка или путь" or
+        if (normalized is "ссылка" or "ссылка rss" or "ссылка или путь" or
             "посилання" or "посилання rss" or "link")
         {
-            return Array.FindIndex(columns, column => column is "URL" or "RSS URL" or "URL or path" or "Link or Telegram ID");
+            return Array.FindIndex(columns, column => column is "URL" or "RSS URL" or "URL or path");
         }
         return -1;
     }

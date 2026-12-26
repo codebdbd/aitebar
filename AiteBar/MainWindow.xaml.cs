@@ -49,7 +49,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
     private readonly IGameFullscreenService _gameFullscreenService;
     private NativeIntegrationService? _nativeService;
 
-    private AppSettings AppSettings => _settingsService.Settings;
+    private AppSettings AppSettings => _settingsService.GetReadOnlySnapshot();
     private IReadOnlyList<CustomElement> Elements => _settingsService.Elements;
 
     internal IGameFullscreenService GameFullscreenService => _gameFullscreenService;
@@ -735,9 +735,6 @@ public partial class MainWindow : Window, ISettingsWindowContext
             case HotkeyCommand.ZenEditor:
                 _ = RunPresetActionAsync(() => _actionService.LaunchUtilityAsync("ZenEditor", HideDock));
                 break;
-            case HotkeyCommand.TelegramPostEditor:
-                _ = RunPresetActionAsync(() => _actionService.LaunchUtilityAsync("TelegramPostEditor", HideDock));
-                break;
             case HotkeyCommand.IptvPlayer:
                 _ = RunPresetActionAsync(() => _actionService.LaunchUtilityAsync("IptvPlayer", HideDock));
                 break;
@@ -874,7 +871,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
     private void PositionWindowImmediately(bool shown, AppSettings settings)
     {
-        if (_isPositioning) return;
+        if (_isPositioning || _isAnimating) return;
         _isPositioning = true;
         try
         {
@@ -935,7 +932,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
         {
             _positionIndicatorService.HandleGlobalMouseDown(x, y);
 
-            if (_shown && !_isAnimating && !IsPanelInteractionActive)
+            if (_shown && !_isAnimating && !IsPanelInteractionActive && !_positionIndicatorService.ContainsScreenPoint(x, y))
             {
                 if (x < _panelLeft || x > _panelRight || y < _panelTop || y > _panelBottom)
                 {
@@ -964,6 +961,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
             NativeMethods.Win32Point pt = new();
             if (NativeMethods.GetCursorPos(ref pt))
             {
+                if (_positionIndicatorService.ContainsScreenPoint(pt.X, pt.Y)) { _activationDwellTracker.Reset(); return; }
                 Screen? screen = GetTargetScreen(settings.MonitorIndex, settings.MonitorDeviceName);
 
                 if (screen == null) return;
@@ -1329,7 +1327,7 @@ public partial class MainWindow : Window, ISettingsWindowContext
         int panelVersion = unchecked(++_panelRefreshVersion);
 
         _settingsService.NormalizeAppState();
-        AppSettings settings = _settingsService.Settings;
+        AppSettings settings = AppSettings;
         IReadOnlyList<CustomElement> elements = _settingsService.Elements;
 
         // The image cache is part of a button's visual state. Comparing only IDs leaves
@@ -1610,9 +1608,6 @@ public partial class MainWindow : Window, ISettingsWindowContext
                         break;
                     case "ZenEditor":
                         await _actionService.LaunchUtilityAsync("ZenEditor", HideDock);
-                        break;
-                    case "TelegramPostEditor":
-                        await _actionService.LaunchUtilityAsync("TelegramPostEditor", HideDock);
                         break;
                     case "IptvPlayer":
                         await _actionService.LaunchUtilityAsync("IptvPlayer", HideDock);
@@ -1901,8 +1896,9 @@ public partial class MainWindow : Window, ISettingsWindowContext
             this.Topmost = true;
         }
 
-        var start = fromCurrentPosition ? (X: Left, Y: Top) : GetDockCoordinates(hide: !hide);
-        var finish = GetDockCoordinates(hide: hide);
+        AppSettings settings = AppSettings;
+        var start = fromCurrentPosition ? (X: Left, Y: Top) : GetDockCoordinates(hide: !hide, settings);
+        var finish = GetDockCoordinates(hide: hide, settings);
         this.Left = start.X;
         this.Top = start.Y;
 
@@ -1911,14 +1907,15 @@ public partial class MainWindow : Window, ISettingsWindowContext
 
         var duration = TimeSpan.FromMilliseconds(hide ? Constants.PanelHideAnimationMs : Constants.PanelShowAnimationMs);
         var easing = EasingHelper.ForToggle(hide);
-        bool isHorizontal = PanelLifecycleHelper.IsHorizontalMotion(AppSettings.Edge);
+        bool isHorizontal = PanelLifecycleHelper.IsHorizontalMotion(settings.Edge);
 
         void onCompleted(object? s, EventArgs ev)
         {
-            this.BeginAnimation(LeftProperty, null);
-            this.BeginAnimation(TopProperty, null);
+            // Apply final coordinates before clearing animations so WPF does not revert to the pre-animation base value.
             this.Left = finalX;
             this.Top = finalY;
+            this.BeginAnimation(LeftProperty, null);
+            this.BeginAnimation(TopProperty, null);
             _isAnimating = false;
             UpdatePanelBounds();
 
@@ -1955,14 +1952,14 @@ public partial class MainWindow : Window, ISettingsWindowContext
         if (isHorizontal)
         {
             this.Top = finalY;
-            var animX = new DoubleAnimation(finalX, duration) { EasingFunction = easing };
+            var animX = new DoubleAnimation(start.X, finalX, duration) { EasingFunction = easing };
             animX.Completed += onCompleted;
             this.BeginAnimation(LeftProperty, animX);
         }
         else
         {
             this.Left = finalX;
-            var animY = new DoubleAnimation(finalY, duration) { EasingFunction = easing };
+            var animY = new DoubleAnimation(start.Y, finalY, duration) { EasingFunction = easing };
             animY.Completed += onCompleted;
             this.BeginAnimation(TopProperty, animY);
         }
@@ -1996,20 +1993,29 @@ public partial class MainWindow : Window, ISettingsWindowContext
         Task completedTask = await Task.WhenAny(tcs.Task, timeoutTask);
         if (completedTask == timeoutTask && _hideAnimationTcs == tcs)
         {
-            StopPanelAnimationAtCurrentPosition();
+            var hideTarget = GetDockCoordinates(hide: true);
+            CompletePanelAnimationAt(hideTarget.X, hideTarget.Y, updateBounds: true);
         }
     }
 
     private void StopPanelAnimationAtCurrentPosition()
     {
+        CompletePanelAnimationAt(Left, Top, updateBounds: false);
+    }
+
+    private void CompletePanelAnimationAt(double targetLeft, double targetTop, bool updateBounds)
+    {
         _pointerLeaveTimer.Stop();
-        double currentLeft = Left;
-        double currentTop = Top;
+        // Apply coordinates before clearing animations so WPF does not revert to the pre-animation base value.
+        Left = targetLeft;
+        Top = targetTop;
         BeginAnimation(LeftProperty, null);
         BeginAnimation(TopProperty, null);
-        Left = currentLeft;
-        Top = currentTop;
         _isAnimating = false;
+        if (updateBounds)
+        {
+            UpdatePanelBounds();
+        }
         _hideAnimationTcs?.TrySetResult(false);
         _hideAnimationTcs = null;
         UpdateHoverActivationTimer();

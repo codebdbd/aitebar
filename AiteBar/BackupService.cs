@@ -12,7 +12,6 @@ internal sealed class BackupService
     private const string SettingsEntry = "settings.json";
     private const string SecretsEntry = "private.bin";
     private const string IconsPrefix = "icons/";
-    private const string TelegramPrefix = "telegram/";
     private const string IptvPrefix = "iptv/";
     internal const long MaxArchiveBytes = 100 * 1024 * 1024;
     internal const long MaxTotalUncompressedBytes = 100 * 1024 * 1024;
@@ -32,131 +31,96 @@ internal sealed class BackupService
         if (options.IncludeSecrets && string.IsNullOrEmpty(options.Password))
             throw new InvalidOperationException("A password is required for a full backup.");
 
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        await using FileStream output = File.Create(destination);
-        using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: false);
-        AppSettings portableSettings = AppSettingsService.CloneAppSettings(settings);
-        foreach (var source in portableSettings.Iptv.Sources)
-        {
-            if (source.Kind is IptvSourceKind.Url or IptvSourceKind.SingleStream)
-            {
-                source.Location = string.Empty;
-            }
-            source.InlineContent = null;
-            source.LastRefreshedUtc = null;
-            source.LastErrorMessage = null;
-            source.LastStatus = null;
-            source.ChannelCount = 0;
-        }
-        portableSettings.Iptv.LastAutoUpdateUtc = null;
-        await WriteEntryAsync(archive, SettingsEntry, JsonSerializer.Serialize(portableSettings, JsonOptions), cancellationToken);
+        string fullDestination = Path.GetFullPath(destination);
+        string destinationDirectory = Path.GetDirectoryName(fullDestination)!;
+        Directory.CreateDirectory(destinationDirectory);
+        string tempDestination = Path.Combine(destinationDirectory, $".{Path.GetFileName(fullDestination)}.{Guid.NewGuid():N}.tmp");
 
-        if (Directory.Exists(PathHelper.IconsFolder))
+        try
         {
-            foreach (string path in Directory.EnumerateFiles(PathHelper.IconsFolder, "*", SearchOption.AllDirectories))
+            await using (FileStream output = new(tempDestination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: false))
             {
-                string relative = Path.GetRelativePath(PathHelper.IconsFolder, path).Replace('\\', '/');
-                archive.CreateEntryFromFile(path, $"{IconsPrefix}{relative}", CompressionLevel.Optimal);
-            }
-        }
-
-        string telegramRoot = TelegramPostEditor.Persistence.PostDbMigrator.GetDefaultRootFolder();
-        string telegramDb = TelegramPostEditor.Persistence.PostDbMigrator.GetDefaultDatabasePath();
-        if (File.Exists(telegramDb))
-        {
-            string tempDbCopy = Path.Combine(Path.GetTempPath(), $"aitebar_tg_backup_{Guid.NewGuid():N}.db");
-            try
-            {
-                using (var srcConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={telegramDb};Mode=ReadOnly"))
-                using (var dstConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={tempDbCopy};Mode=ReadWriteCreate"))
+                AppSettings portableSettings = AppSettingsService.CloneAppSettings(settings);
+                foreach (var source in portableSettings.Iptv.Sources)
                 {
-                    srcConn.Open();
-                    dstConn.Open();
-                    srcConn.BackupDatabase(dstConn);
+                    if (source.Kind is IptvSourceKind.Url or IptvSourceKind.SingleStream)
+                    {
+                        source.Location = string.Empty;
+                    }
+                    source.InlineContent = null;
+                    source.LastRefreshedUtc = null;
+                    source.LastErrorMessage = null;
+                    source.LastStatus = null;
+                    source.ChannelCount = 0;
                 }
-                archive.CreateEntryFromFile(tempDbCopy, $"{TelegramPrefix}posts.db", CompressionLevel.Optimal);
-            }
-            finally
-            {
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-                if (File.Exists(tempDbCopy)) File.Delete(tempDbCopy);
-            }
+                portableSettings.Iptv.LastAutoUpdateUtc = null;
+                await WriteEntryAsync(archive, SettingsEntry, JsonSerializer.Serialize(portableSettings, JsonOptions), cancellationToken);
 
-            string telegramMedia = Path.Combine(telegramRoot, "Media");
-            if (Directory.Exists(telegramMedia))
-            {
-                foreach (string path in Directory.EnumerateFiles(telegramMedia, "*", SearchOption.AllDirectories))
+                if (Directory.Exists(PathHelper.IconsFolder))
                 {
-                    string relative = Path.GetRelativePath(telegramRoot, path).Replace('\\', '/');
-                    archive.CreateEntryFromFile(path, $"{TelegramPrefix}{relative}", CompressionLevel.Optimal);
+                    foreach (string path in Directory.EnumerateFiles(PathHelper.IconsFolder, "*", SearchOption.AllDirectories))
+                    {
+                        string relative = Path.GetRelativePath(PathHelper.IconsFolder, path).Replace('\\', '/');
+                        archive.CreateEntryFromFile(path, $"{IconsPrefix}{relative}", CompressionLevel.Optimal);
+                    }
                 }
-            }
-        }
 
-        string iptvRoot = Path.Combine(PathHelper.AppDataFolder, "IptvPlayer");
-        IptvPlayerStore? iptvStore = Directory.Exists(iptvRoot) || options.IncludeSecrets
-            ? new IptvPlayerStore(iptvRoot, _credentials)
-            : null;
-        if (iptvStore is not null)
-        {
-            await WriteEntryAsync(archive, $"{IptvPrefix}favorites.json",
-                JsonSerializer.Serialize(iptvStore.LoadFavorites(), JsonOptions), cancellationToken);
-            var playerState = iptvStore.LoadPlayerState();
-            playerState.SearchQuery = null;
-            await WriteEntryAsync(archive, $"{IptvPrefix}player-state.json",
-                JsonSerializer.Serialize(playerState, JsonOptions), cancellationToken);
-        }
-
-        if (!options.IncludeSecrets) return;
-        var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (AiConnectionSettings connection in settings.Ai.Connections)
-        {
-            if (!string.IsNullOrWhiteSpace(connection.CredentialTarget) && _credentials.Read(connection.CredentialTarget) is string value)
-                secrets[connection.CredentialTarget] = value;
-        }
-        var iptvLocations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var iptvSourceContents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in settings.Iptv?.Sources ?? [])
-        {
-            if (!IptvSettingsNormalizer.IsValidSourceId(source.Id)) continue;
-
-            if (source.Kind is IptvSourceKind.Url or IptvSourceKind.SingleStream)
-            {
-                string? location = IptvPlaylistParser.IsMaskedSensitiveUrl(source.Location)
-                    ? iptvStore?.ReadSecretLocation(source.SourceStorageId)
-                    : source.Location;
-                if (!string.IsNullOrWhiteSpace(location))
+                string iptvRoot = Path.Combine(PathHelper.AppDataFolder, "IptvPlayer");
+                IptvPlayerStore? iptvStore = Directory.Exists(iptvRoot) || options.IncludeSecrets
+                    ? new IptvPlayerStore(iptvRoot, _credentials)
+                    : null;
+                if (iptvStore is not null)
                 {
-                    iptvLocations[source.Id] = location;
+                    await WriteEntryAsync(archive, $"{IptvPrefix}favorites.json",
+                        JsonSerializer.Serialize(iptvStore.LoadFavorites(), JsonOptions), cancellationToken);
+                    var playerState = iptvStore.LoadPlayerState();
+                    playerState.SearchQuery = null;
+                    await WriteEntryAsync(archive, $"{IptvPrefix}player-state.json",
+                        JsonSerializer.Serialize(playerState, JsonOptions), cancellationToken);
+                }
+
+                if (options.IncludeSecrets)
+                {
+                    var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (AiConnectionSettings connection in settings.Ai.Connections)
+                    {
+                        if (!string.IsNullOrWhiteSpace(connection.CredentialTarget) && _credentials.Read(connection.CredentialTarget) is string value)
+                            secrets[connection.CredentialTarget] = value;
+                    }
+                    var iptvLocations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var iptvSourceContents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var source in settings.Iptv?.Sources ?? [])
+                    {
+                        if (!IptvSettingsNormalizer.IsValidSourceId(source.Id)) continue;
+
+                        if (source.Kind is IptvSourceKind.Url or IptvSourceKind.SingleStream)
+                        {
+                            string? location = IptvPlaylistParser.IsMaskedSensitiveUrl(source.Location)
+                                ? iptvStore?.ReadSecretLocation(source.SourceStorageId)
+                                : source.Location;
+                            if (!string.IsNullOrWhiteSpace(location))
+                            {
+                                iptvLocations[source.Id] = location;
+                            }
+                        }
+                        else if ((source.InlineContent ?? iptvStore?.ReadSourceFileContent(source.SourceStorageId)) is string content)
+                        {
+                            iptvSourceContents[source.Id] = content;
+                        }
+                    }
+                    var payload = new BackupSecretPayload(secrets, options.IncludeClipboard ? ClipboardHistoryService.Instance.Entries : null,
+                        iptvLocations, iptvSourceContents);
+                    await WriteEntryAsync(archive, SecretsEntry, Encrypt(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions), options.Password!), cancellationToken);
                 }
             }
-            else if ((source.InlineContent ?? iptvStore?.ReadSourceFileContent(source.SourceStorageId)) is string content)
-            {
-                iptvSourceContents[source.Id] = content;
-            }
+
+            File.Move(tempDestination, fullDestination, overwrite: true);
         }
-        if (!string.IsNullOrWhiteSpace(settings.TelegramPostEditorDeviceId))
+        finally
         {
-            string target = TelegramPostEditor.Services.TelegramSecretStore.GetServerTargetName(settings.TelegramPostEditorDeviceId);
-            if (_credentials.Read(target) is string token) secrets[target] = token;
+            TryDeleteFile(tempDestination);
         }
-        if (File.Exists(telegramDb))
-        {
-            var tgMigrator = new TelegramPostEditor.Persistence.PostDbMigrator(telegramDb);
-            using Microsoft.Data.Sqlite.SqliteConnection tgConn = tgMigrator.OpenConnection();
-            using Microsoft.Data.Sqlite.SqliteCommand botCmd = tgConn.CreateCommand();
-            botCmd.CommandText = "SELECT token_secret_ref FROM bots;";
-            using Microsoft.Data.Sqlite.SqliteDataReader reader = botCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                string targetRef = reader.GetString(0);
-                if (!string.IsNullOrWhiteSpace(targetRef) && _credentials.Read(targetRef) is string tgSecret)
-                    secrets[targetRef] = tgSecret;
-            }
-        }
-        var payload = new BackupSecretPayload(secrets, options.IncludeClipboard ? ClipboardHistoryService.Instance.Entries : null,
-            iptvLocations, iptvSourceContents);
-        await WriteEntryAsync(archive, SecretsEntry, Encrypt(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions), options.Password!), cancellationToken);
     }
 
     public async Task<BackupReadResult> ReadAsync(string source, BackupRestoreOptions options, CancellationToken cancellationToken = default)
@@ -243,19 +207,6 @@ internal sealed class BackupService
                 }
             }
 
-            var telegramFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-            foreach (ZipArchiveEntry entry in archive.Entries.Where(entry => entry.FullName.StartsWith(TelegramPrefix, StringComparison.Ordinal)))
-            {
-                string relativePath = entry.FullName[TelegramPrefix.Length..];
-                if (!IsSafeRelativePath(relativePath))
-                {
-                    throw new InvalidDataException("Backup contains an invalid TelegramPostEditor path.");
-                }
-
-                byte[] tgBytes = await ReadBoundedEntryBytesAsync(entry, MaxSingleEntryBytes, TrackUncompressedBytes, cancellationToken);
-                telegramFiles[relativePath] = tgBytes;
-            }
-
             var iptvFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             foreach (ZipArchiveEntry entry in archive.Entries.Where(entry => entry.FullName.StartsWith(IptvPrefix, StringComparison.Ordinal)))
             {
@@ -269,7 +220,7 @@ internal sealed class BackupService
                 iptvFiles[relativePath] = iptvBytes;
             }
 
-            return new BackupReadResult(settings, secrets, icons, telegramFiles, iptvFiles);
+            return new BackupReadResult(settings, secrets, icons, iptvFiles);
         }
         catch (InvalidDataException)
         {
@@ -307,28 +258,6 @@ internal sealed class BackupService
             await File.WriteAllBytesAsync(destination, content, cancellationToken);
         }
 
-        if (backup.TelegramFiles is { Count: > 0 })
-        {
-            string tgRoot = TelegramPostEditor.Persistence.PostDbMigrator.GetDefaultRootFolder();
-            string tgRootFull = Path.GetFullPath(tgRoot + Path.DirectorySeparatorChar);
-            foreach (var (relativePath, content) in backup.TelegramFiles)
-            {
-                if (!IsSafeRelativePath(relativePath))
-                {
-                    throw new InvalidDataException("Backup contains an invalid TelegramPostEditor path.");
-                }
-
-                string destination = Path.GetFullPath(Path.Combine(tgRoot, relativePath));
-                if (!destination.StartsWith(tgRootFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("Backup contains an invalid TelegramPostEditor path.");
-                }
-
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                await File.WriteAllBytesAsync(destination, content, cancellationToken);
-            }
-        }
-
         if (backup.IptvFiles is { Count: > 0 })
         {
             string iptvRoot = Path.Combine(PathHelper.AppDataFolder, "IptvPlayer");
@@ -362,9 +291,13 @@ internal sealed class BackupService
                 {
                     iptvStore.SaveSecretLocation(target[WindowsAiCredentialStore.IptvSourceTargetPrefix.Length..], secret);
                 }
-                else
+                else if (WindowsAiCredentialStore.IsSupportedTarget(target))
                 {
                     _credentials.Write(target, secret);
+                }
+                else
+                {
+                    Logger.Log($"Skipped unsupported credential target '{target}' during backup restore.");
                 }
             }
             foreach (var playlist in backup.Settings.Iptv?.Sources ?? [])
@@ -394,6 +327,21 @@ internal sealed class BackupService
         settingsService.Settings = backup.Settings;
         settingsService.NormalizeAppState();
         await settingsService.SaveAsync();
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Ignore temp file cleanup failures.
+        }
     }
 
     private static async Task<byte[]> ReadBoundedEntryBytesAsync(

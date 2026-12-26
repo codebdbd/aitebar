@@ -28,7 +28,6 @@ public sealed class UtilityButtonCatalogTests
         "PromptBuilder",
         "ZenEditor",
         "AiteProfiles",
-        "TelegramPostEditor",
         "IptvPlayer"
     ];
 

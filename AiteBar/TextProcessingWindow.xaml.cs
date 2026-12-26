@@ -75,6 +75,9 @@ public partial class TextProcessingWindow : DarkWindow
     private bool _isProgressStatusVisible;
     private int _infoStatusVersion;
     private string? _processingSourceText;
+    private string _aiConnectionsFingerprint;
+    private bool _isClosing;
+    private bool _pendingModelsReload;
 
     public TextProcessingWindow(
         TextProcessingService service,
@@ -86,8 +89,10 @@ public partial class TextProcessingWindow : DarkWindow
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _mainWindow = mainWindow;
         _gateway = gateway ?? new AiGateway(settingsService);
+        _aiConnectionsFingerprint = AiModelSelectionHelper.BuildConnectionsFingerprint(_settingsService.Settings.Ai);
         _currentMode = TextProcessingMode.Proofread;
         InitializeComponent();
+        _settingsService.SettingsChanged += SettingsService_SettingsChanged;
         SourceInitialized += OnSourceInitialized;
         _progressTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
             UpdateProcessingProgress(), Dispatcher);
@@ -171,10 +176,11 @@ public partial class TextProcessingWindow : DarkWindow
         _isLoadingState = true;
         ApplyModeToUi();
         RefreshClipboardAvailability(showError: false);
-        _loadModelsCts = new CancellationTokenSource();
+        var initialCts = new CancellationTokenSource();
+        _loadModelsCts = initialCts;
         try
         {
-            await LoadModelsAsync(_loadModelsCts.Token);
+            await LoadModelsAsync(initialCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -187,12 +193,15 @@ public partial class TextProcessingWindow : DarkWindow
         }
         finally
         {
-            _isLoadingModels = false;
             _isLoadingState = false;
-            _loadModelsCts?.Dispose();
-            _loadModelsCts = null;
-            RefreshUiState();
-            FocusEditor();
+            if (ReferenceEquals(_loadModelsCts, initialCts))
+            {
+                _isLoadingModels = false;
+                initialCts.Dispose();
+                _loadModelsCts = null;
+                RefreshUiState();
+                FocusEditor();
+            }
         }
     }
 
@@ -204,6 +213,8 @@ public partial class TextProcessingWindow : DarkWindow
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        _isClosing = true;
+        _settingsService.SettingsChanged -= SettingsService_SettingsChanged;
         _processingCts?.Cancel();
         _loadModelsCts?.Cancel();
         SaveEditorText();
@@ -447,9 +458,46 @@ public partial class TextProcessingWindow : DarkWindow
 
     private async void BtnRefreshModels_Click(object sender, RoutedEventArgs e)
     {
-        if (_isLoadingModels || _isProcessing)
+        await RefreshModelsAsync(resetConnectionStatuses: false);
+    }
+
+    private void SettingsService_SettingsChanged(object? sender, EventArgs e)
+    {
+        AiSettings? snapshotAi = (e as SettingsChangedEventArgs)?.SettingsSnapshot.Ai ?? _settingsService.Settings.Ai;
+        string nextFingerprint = AiModelSelectionHelper.BuildConnectionsFingerprint(snapshotAi);
+        if (string.Equals(nextFingerprint, _aiConnectionsFingerprint, StringComparison.Ordinal))
         {
             return;
+        }
+
+        _aiConnectionsFingerprint = nextFingerprint;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing)
+            {
+                return;
+            }
+            if (_isProcessing)
+            {
+                _pendingModelsReload = true;
+                return;
+            }
+            _ = RefreshModelsAsync(resetConnectionStatuses: true);
+        });
+    }
+
+    private async Task RefreshModelsAsync(bool resetConnectionStatuses)
+    {
+        if (_isClosing || _isProcessing)
+        {
+            return;
+        }
+        if (_isLoadingModels)
+        {
+            if (!resetConnectionStatuses)
+            {
+                return;
+            }
         }
         _loadModelsCts?.Cancel();
         _loadModelsCts?.Dispose();
@@ -457,11 +505,19 @@ public partial class TextProcessingWindow : DarkWindow
         _loadModelsCts = refreshCts;
         try
         {
-            foreach (AiConnectionSettings connection in
-                     (_settingsService.Settings.Ai?.Connections ?? []).Where(connection => connection.IsEnabled))
+            if (resetConnectionStatuses)
             {
-                _gateway.InvalidateModelCache(connection.Id);
+                _gateway.ResetAllConnections();
             }
+            else
+            {
+                foreach (AiConnectionSettings connection in
+                         (_settingsService.Settings.Ai?.Connections ?? []).Where(connection => connection.IsEnabled))
+                {
+                    _gateway.InvalidateModelCache(connection.Id);
+                }
+            }
+            SetStatus(string.Empty);
             await LoadModelsAsync(refreshCts.Token);
         }
         catch (OperationCanceledException)
@@ -588,9 +644,14 @@ public partial class TextProcessingWindow : DarkWindow
         }
         if (useAutoModel)
         {
+            bool hasCertifiedModels = _models.Any(model =>
+                model.ModelId != null &&
+                model.Tier == TextProcessingModelTier.CertifiedAutomatic);
             if (!_models.Any(model =>
                     model.ModelId != null &&
-                    model.Tier == TextProcessingModelTier.CertifiedAutomatic &&
+                    (hasCertifiedModels
+                        ? model.Tier == TextProcessingModelTier.CertifiedAutomatic
+                        : model.Tier != TextProcessingModelTier.Unsupported) &&
                     (!model.ContextLength.HasValue || request.RequiredContextTokens <= model.ContextLength.Value)))
             {
                 SetStatus(LocalizationService.Get("TextProcessing_ErrorContextOverflow"));
@@ -734,6 +795,11 @@ public partial class TextProcessingWindow : DarkWindow
             _processingCts?.Dispose();
             _processingCts = null;
             RefreshUiState();
+            if (_pendingModelsReload && !_isClosing)
+            {
+                _pendingModelsReload = false;
+                _ = RefreshModelsAsync(resetConnectionStatuses: true);
+            }
             FocusEditor();
         }
     }
@@ -1239,7 +1305,9 @@ public partial class TextProcessingWindow : DarkWindow
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    IReadOnlyList<AiModelDescriptor> models = await _gateway.GetModelsAsync(connection, cancellationToken);
+                    using var perConnectionCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, perConnectionCts.Token);
+                    IReadOnlyList<AiModelDescriptor> models = await _gateway.GetModelsAsync(connection, linkedCts.Token);
                     foreach (AiModelDescriptor model in models.Where(IsEligibleModel))
                     {
                         availableModels.Add(model);
@@ -1252,9 +1320,13 @@ public partial class TextProcessingWindow : DarkWindow
                         }
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (OperationCanceledException ex)
+                {
+                    Logger.Log(ex);
                 }
                 catch (Exception ex)
                 {
@@ -1267,8 +1339,7 @@ public partial class TextProcessingWindow : DarkWindow
         {
             _models.Add(model);
         }
-        _hasAutomaticModel = logicalModels.Any(model =>
-            model.Tier == TextProcessingModelTier.CertifiedAutomatic);
+        _hasAutomaticModel = logicalModels.Count > 0;
         _hasSelectableModel = logicalModels.Count > 0;
         RestoreModelSelection();
         UpdateSelectedModelAvailability();
@@ -1402,7 +1473,11 @@ public partial class TextProcessingWindow : DarkWindow
         Rect bounds = WindowState == WindowState.Normal
             ? new Rect(Left, Top, ActualWidth, ActualHeight)
             : RestoreBounds;
-        if (bounds.IsEmpty || !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height))
+        if (bounds.IsEmpty ||
+            !double.IsFinite(bounds.Left) ||
+            !double.IsFinite(bounds.Top) ||
+            !double.IsFinite(bounds.Width) ||
+            !double.IsFinite(bounds.Height))
         {
             return;
         }

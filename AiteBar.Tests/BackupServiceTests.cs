@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -244,6 +245,77 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(new byte[] { 42, 43, 44 }, restoredBytes);
     }
 
+    [Fact]
+    public async Task RestoreAsync_SkipsUnsupportedLegacyCredentialTargets_AndRestoresSupportedOnes()
+    {
+        var sourceCredentials = new FakeCredentialStore();
+        const string validTarget = "AiteBar/AI/test";
+        const string telegramBotTarget = "AiteBar:TelegramBot:default";
+        const string telegramServerTarget = "AiteBar:TelegramServer:default";
+        sourceCredentials.Write(validTarget, "ai-secret");
+        sourceCredentials.Write(telegramBotTarget, "legacy-bot-token");
+        sourceCredentials.Write(telegramServerTarget, "legacy-server-secret");
+
+        var settings = new AppSettings
+        {
+            ActiveContextId = "context-2",
+            Contexts =
+            [
+                new PanelContext { Id = "context-0", Name = "Main" },
+                new PanelContext { Id = "context-2", Name = "Restored" }
+            ],
+            Ai = new AiSettings
+            {
+                Connections =
+                [
+                    new AiConnectionSettings { CredentialTarget = validTarget },
+                    new AiConnectionSettings { CredentialTarget = telegramBotTarget },
+                    new AiConnectionSettings { CredentialTarget = telegramServerTarget }
+                ]
+            }
+        };
+
+        string archive = Path.Combine(_root, "legacy-telegram.aitebarbackup");
+        const string password = "test password";
+        await new BackupService(sourceCredentials).CreateAsync(archive, settings, new BackupCreateOptions(true, false, password));
+
+        var strictCredentials = new StrictCredentialStore();
+        var restoreService = new BackupService(strictCredentials);
+        var settingsService = new AppSettingsService(Path.Combine(_root, "config.json"), Path.Combine(_root, "settings.json"));
+
+        await restoreService.RestoreAsync(archive, new BackupRestoreOptions(password), settingsService);
+
+        Assert.Equal("context-2", settingsService.Settings.ActiveContextId);
+        Assert.Equal("ai-secret", strictCredentials.Read(validTarget));
+        Assert.Null(strictCredentials.Read(telegramBotTarget));
+        Assert.Null(strictCredentials.Read(telegramServerTarget));
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenFailureOccurs_PreservesExistingBackupFile()
+    {
+        var initialCredentials = new FakeCredentialStore();
+        string archive = Path.Combine(_root, "existing.aitebarbackup");
+        var initialSettings = new AppSettings { ActiveContextId = "context-1" };
+        await new BackupService(initialCredentials).CreateAsync(archive, initialSettings, new BackupCreateOptions(false, false, null));
+        byte[] originalBytes = await File.ReadAllBytesAsync(archive);
+
+        var failingCredentials = new ThrowingOnReadCredentialStore();
+        var failingSettings = new AppSettings
+        {
+            ActiveContextId = "context-9",
+            Ai = new AiSettings { Connections = [new AiConnectionSettings { CredentialTarget = "AiteBar/AI/boom" }] }
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new BackupService(failingCredentials).CreateAsync(archive, failingSettings, new BackupCreateOptions(true, false, "password")));
+
+        byte[] afterBytes = await File.ReadAllBytesAsync(archive);
+        Assert.Equal(originalBytes, afterBytes);
+        BackupReadResult readBack = await new BackupService(initialCredentials).ReadAsync(archive, new BackupRestoreOptions(null));
+        Assert.Equal("context-1", readBack.Settings.ActiveContextId);
+    }
+
     private static void CreateZipWithEntries(string zipPath, Action<ZipArchive> populate)
     {
         using var stream = File.Create(zipPath);
@@ -263,5 +335,29 @@ public sealed class BackupServiceTests : IDisposable
         public void Write(string target, string secret) => _values[target] = secret;
         public string? Read(string target) => _values.GetValueOrDefault(target);
         public bool Delete(string target) => _values.Remove(target);
+    }
+
+    private sealed class StrictCredentialStore : IAiCredentialStore
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+
+        public void Write(string target, string secret)
+        {
+            if (!WindowsAiCredentialStore.IsSupportedTarget(target))
+            {
+                throw new ArgumentException("Unsupported AI credential target.", nameof(target));
+            }
+            _values[target] = secret;
+        }
+
+        public string? Read(string target) => _values.GetValueOrDefault(target);
+        public bool Delete(string target) => _values.Remove(target);
+    }
+
+    private sealed class ThrowingOnReadCredentialStore : IAiCredentialStore
+    {
+        public void Write(string target, string secret) { }
+        public string? Read(string target) => throw new InvalidOperationException("Simulated credential read failure.");
+        public bool Delete(string target) => false;
     }
 }

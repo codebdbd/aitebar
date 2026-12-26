@@ -24,6 +24,7 @@ namespace AiteBar
         internal const long MaxSettingsFileBytes = 10 * 1024 * 1024;
 
         private AppSettings _appSettings = new();
+        private AppSettings? _readOnlySnapshot;
         private List<CustomElement> _elements = new();
 
         /// <summary>
@@ -35,6 +36,15 @@ namespace AiteBar
         {
             _configFile = string.IsNullOrWhiteSpace(configFile) ? PathHelper.ConfigFile : configFile;
             _settingsFile = string.IsNullOrWhiteSpace(settingsFile) ? PathHelper.SettingsFile : settingsFile;
+        }
+
+        internal AppSettings GetReadOnlySnapshot()
+        {
+            lock (_stateLock)
+            {
+                _readOnlySnapshot ??= CloneAppSettings(_appSettings);
+                return _readOnlySnapshot;
+            }
         }
 
         public AppSettings Settings
@@ -54,6 +64,7 @@ namespace AiteBar
                     _appSettings = CloneAppSettings(value);
                     _elements = _appSettings.Elements;
                     snapshot = CloneAppSettings(_appSettings);
+                    _readOnlySnapshot = snapshot;
                 }
                 SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
             }
@@ -72,6 +83,7 @@ namespace AiteBar
                 _appSettings = CloneAppSettings(next);
                 _elements = _appSettings.Elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
@@ -114,6 +126,7 @@ namespace AiteBar
                         lock (_stateLock)
                         {
                             _appSettings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions) ?? new();
+                            _readOnlySnapshot = null;
                         }
                     }
                     catch (Exception ex)
@@ -126,6 +139,7 @@ namespace AiteBar
                             lock (_stateLock)
                             {
                                 _appSettings = new AppSettings();
+                                _readOnlySnapshot = null;
                             }
                         }
                     }
@@ -140,6 +154,7 @@ namespace AiteBar
                         lock (_stateLock)
                         {
                             _appSettings.Elements = JsonSerializer.Deserialize<List<CustomElement>>(json, _jsonOptions) ?? [];
+                            _readOnlySnapshot = null;
                         }
                         changed = NormalizeAppState();
                         await SaveAsync();
@@ -153,6 +168,7 @@ namespace AiteBar
                             lock (_stateLock)
                             {
                                 _appSettings = new AppSettings();
+                                _readOnlySnapshot = null;
                             }
                             changed = NormalizeAppState();
                         }
@@ -166,6 +182,11 @@ namespace AiteBar
                     {
                         changed = NormalizeAppState();
                     }
+                }
+
+                if (loadedFromBackup)
+                {
+                    changed = NormalizeAppState() || changed;
                 }
 
                 if (changed || loadedFromBackup)
@@ -265,7 +286,10 @@ namespace AiteBar
                     {
                         lock (_stateLock)
                         {
+                            loadedSettings.Elements ??= [];
                             _appSettings = loadedSettings;
+                            _elements = [.. loadedSettings.Elements];
+                            _readOnlySnapshot = null;
                         }
                         Logger.Log(new Exception($"Restored settings from backup {i}"));
                         return true;
@@ -488,14 +512,14 @@ namespace AiteBar
                 }
 
                 // Prompt Builder now supports only creative categories. Migrate
-                // removed Code, Text, and Analytics modes to Images.
+                // removed Code, Text, Ideas, and Analytics modes to Images.
                 int oldPromptBuilderMode = _appSettings.PromptBuilderLastMode;
                 int normalizedPromptBuilderMode = oldPromptBuilderMode switch
                 {
                     (int)PromptBuilderCategory.Images or
                     (int)PromptBuilderCategory.Video or
                     (int)PromptBuilderCategory.Music or
-                    (int)PromptBuilderCategory.Ideas or
+                    (int)PromptBuilderCategory.ArtNude or
                     (int)PromptBuilderCategory.Paintings or
                     (int)PromptBuilderCategory.Animation or
                     (int)PromptBuilderCategory.Graphics => oldPromptBuilderMode,
@@ -531,6 +555,7 @@ namespace AiteBar
 
                 _elements = normalizedElements;
                 _appSettings.Elements = [.. normalizedElements];
+                _readOnlySnapshot = null;
             }
 
             return changed;
@@ -786,6 +811,7 @@ namespace AiteBar
                 }
                 _appSettings.Elements = _elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
@@ -809,6 +835,8 @@ namespace AiteBar
                 realNewIndex = Math.Clamp(realNewIndex, 0, _elements.Count);
 
                 _elements.Insert(realNewIndex, item);
+                _appSettings.Elements = _elements;
+                _readOnlySnapshot = null;
             }
         }
 
@@ -820,6 +848,7 @@ namespace AiteBar
                 _elements.RemoveAll(x => x.Id == id);
                 _appSettings.Elements = _elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
@@ -845,6 +874,7 @@ namespace AiteBar
                 if (removed > 0)
                 {
                     snapshot = CloneAppSettings(_appSettings);
+                    _readOnlySnapshot = snapshot;
                 }
             }
 
@@ -863,6 +893,7 @@ namespace AiteBar
                 _elements.AddRange(elements);
                 _appSettings.Elements = _elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
@@ -879,6 +910,7 @@ namespace AiteBar
                 else _elements.Add(element);
                 _appSettings.Elements = _elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));
@@ -895,6 +927,7 @@ namespace AiteBar
                 update(element);
                 _appSettings.Elements = _elements;
                 snapshot = CloneAppSettings(_appSettings);
+                _readOnlySnapshot = snapshot;
             }
 
             SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(snapshot));

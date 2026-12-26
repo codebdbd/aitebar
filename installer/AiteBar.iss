@@ -6,7 +6,12 @@
 #ifndef AppVersion
   #define AppVersion "1.16.1"
 #endif
-#define PublishDir "..\artifacts\publish\win-x64"
+#ifndef Runtime
+  #define Runtime "win-x64"
+#endif
+#ifndef PublishDir
+  #define PublishDir "..\artifacts\publish\" + Runtime
+#endif
 
 [Setup]
 AppId={{0B8E4B6C-6DB0-4E14-9DA1-68A7AAB95571}
@@ -24,7 +29,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=..\LICENSE
 OutputDir=..\artifacts\installer
-OutputBaseFilename=AiteBar-Setup
+OutputBaseFilename=AiteBar-Setup-{#Runtime}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppDisplayName} Installer
 VersionInfoProductName={#AppDisplayName}
@@ -35,8 +40,10 @@ DirExistsWarning=no
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+#if Runtime == "win-x64"
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 SetupIconFile=..\AiteBar\Resources\app.ico
 AppMutex=Global\AiteBar_Mutex_Unique_String_123
 CloseApplications=yes

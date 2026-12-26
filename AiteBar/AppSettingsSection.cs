@@ -7,9 +7,6 @@ public enum AppSettingsSection
     Hotkeys,
     QuickTools,
     AiProviders,
-    Telegram,
     Iptv,
-    About,
-    SavedPrompts,
-    RssFeeds
+    About
 }

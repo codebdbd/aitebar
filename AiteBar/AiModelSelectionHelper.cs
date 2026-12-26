@@ -101,4 +101,27 @@ internal static class AiModelSelectionHelper
         providerId != null && AiProviderCatalog.TryGet(providerId, out AiProviderDefinition definition)
             ? definition.DisplayName
             : providerId ?? string.Empty;
+
+    public static string BuildConnectionsFingerprint(AiSettings? aiSettings)
+    {
+        if (aiSettings == null)
+        {
+            return string.Empty;
+        }
+
+        string providerOrder = string.Join(",", aiSettings.ProviderOrder ?? []);
+        string connections = string.Join(
+            "|",
+            (aiSettings.Connections ?? [])
+                .OrderBy(connection => connection.Id, StringComparer.Ordinal)
+                .Select(connection => string.Join(
+                    "\t",
+                    connection.Id ?? string.Empty,
+                    connection.ProviderId ?? string.Empty,
+                    connection.IsEnabled ? "1" : "0",
+                    connection.CredentialTarget ?? string.Empty,
+                    connection.CustomBaseUrl ?? string.Empty,
+                    connection.PreferredModelId ?? string.Empty)));
+        return $"{(aiSettings.FreeTierOnly ? "1" : "0")};{providerOrder};{connections}";
+    }
 }

@@ -154,6 +154,39 @@ public sealed class IptvPlayerTests : IDisposable
         string maskedAuth = IptvPlaylistParser.MaskSensitiveUrl(basicAuthUrl);
         Assert.DoesNotContain("myuser", maskedAuth);
         Assert.DoesNotContain("mypassword", maskedAuth);
+
+        string sigUrl = "https://provider.tv/stream.m3u8?sig=SIG_SECRET&signature=FULL_SIG&quality=hd";
+        Assert.True(IptvPlaylistParser.IsSensitiveUrl(sigUrl));
+        string maskedSig = IptvPlaylistParser.MaskSensitiveUrl(sigUrl);
+        Assert.Contains("sig=***", maskedSig);
+        Assert.Contains("signature=***", maskedSig);
+        Assert.DoesNotContain("SIG_SECRET", maskedSig);
+        Assert.DoesNotContain("FULL_SIG", maskedSig);
+        Assert.Contains("quality=hd", maskedSig);
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("100.64.0.1", true)]
+    [InlineData("224.0.0.1", true)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("fc00::1", true)]
+    [InlineData("fd12:3456:789a::1", true)]
+    [InlineData("203.0.113.10", false)]
+    public void IsPrivateOrReservedIp_CoversExpandedReservedRanges(string ipText, bool expectedBlocked)
+    {
+        var ip = System.Net.IPAddress.Parse(ipText);
+        Assert.Equal(expectedBlocked, IptvPlaylistService.IsPrivateOrReservedIp(ip));
+    }
+
+    [Fact]
+    public async Task ValidateDestinationSecurityAsync_RejectsLiteralReservedIpAndUnresolvableHost()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            IptvPlaylistService.ValidateDestinationSecurityAsync(new Uri("https://100.64.0.1/list.m3u"), CancellationToken.None));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            IptvPlaylistService.ValidateDestinationSecurityAsync(new Uri("https://nonexistent.invalid/list.m3u"), CancellationToken.None));
     }
 
     #endregion
@@ -627,6 +660,18 @@ public sealed class IptvPlayerTests : IDisposable
 
         settings.AutoUpdateEnabled = false;
         Assert.False(service.IsAutoUpdateDue(settings));
+    }
+
+    [Theory]
+    [InlineData(true, "win-x64")]
+    [InlineData(false, "win-x86")]
+    public void PlaybackService_GetLibVlcDirectory_SelectsArchitectureFolder(bool is64BitProcess, string expectedFolder)
+    {
+        string baseDir = Path.Combine("C:", "Program Files", "AiteBar");
+
+        string result = IptvPlaybackService.GetLibVlcDirectory(baseDir, is64BitProcess);
+
+        Assert.Equal(Path.Combine(baseDir, "libvlc", expectedFolder), result);
     }
 
     #endregion

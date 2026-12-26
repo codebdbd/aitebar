@@ -20,6 +20,7 @@ public sealed class AiGateway
     private readonly ConcurrentDictionary<string, AiConnectionRuntimeStatus> _connectionStatuses = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AiConnectionRuntimeStatus> _quotaStatuses = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedModels> _modelCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _connectionConfigKeys = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _modelCacheSemaphore = new(1, 1);
 
     public AiGateway(AppSettingsService settingsService)
@@ -268,6 +269,28 @@ public sealed class AiGateway
         }
     }
 
+    internal void ResetAllConnections()
+    {
+        _connectionStatuses.Clear();
+        _quotaStatuses.Clear();
+        _modelCache.Clear();
+        _connectionConfigKeys.Clear();
+    }
+
+    private void EnsureConnectionConfigCurrent(AiConnectionSettings connection)
+    {
+        string current = BuildConnectionConfigKey(connection);
+        if (_connectionConfigKeys.TryGetValue(connection.Id, out string? previous) &&
+            !string.Equals(previous, current, StringComparison.Ordinal))
+        {
+            ResetConnection(connection.Id);
+        }
+        _connectionConfigKeys[connection.Id] = current;
+    }
+
+    private static string BuildConnectionConfigKey(AiConnectionSettings connection) =>
+        $"{connection.ProviderId}\n{connection.CredentialTarget}\n{connection.CustomBaseUrl ?? string.Empty}\n{connection.IsEnabled}";
+
     internal void InvalidateModelCache(string connectionId) =>
         _modelCache.TryRemove(connectionId, out _);
 
@@ -347,9 +370,8 @@ public sealed class AiGateway
                     GetEligibleModels(settings, connection, models, request);
                 if (mode == RouteOrderingMode.DeterministicTextProcessing)
                 {
-                    eligibleModels = ApplyTextProcessingModelPolicy(
-                        eligibleModels,
-                        request.RequireExactModel);
+                    eligibleModels = eligibleModels.Where(model =>
+                        TextProcessingModelPolicy.Classify(model) != TextProcessingModelTier.Unsupported);
                 }
 
                 foreach (AiModelDescriptor model in eligibleModels)
@@ -403,6 +425,14 @@ public sealed class AiGateway
         foreach (List<AiRoute> groupRoutes in routeGroups.Values)
         {
             allRoutes.AddRange(groupRoutes);
+        }
+
+        if (!request.RequireExactModel &&
+            allRoutes.Any(route => TextProcessingModelPolicy.Classify(route.Model) == TextProcessingModelTier.CertifiedAutomatic))
+        {
+            allRoutes = allRoutes
+                .Where(route => TextProcessingModelPolicy.Classify(route.Model) == TextProcessingModelTier.CertifiedAutomatic)
+                .ToList();
         }
 
         var routeIndex = new Dictionary<string, Dictionary<string, Dictionary<string, AiRoute>>>(StringComparer.Ordinal);
@@ -464,13 +494,23 @@ public sealed class AiGateway
         bool requireExactModel)
     {
         ArgumentNullException.ThrowIfNull(models);
-        return models.Where(model => requireExactModel
-            ? TextProcessingModelPolicy.Classify(model) != TextProcessingModelTier.Unsupported
-            : TextProcessingModelPolicy.Classify(model) == TextProcessingModelTier.CertifiedAutomatic).ToArray();
+        AiModelDescriptor[] supported = models
+            .Where(model => TextProcessingModelPolicy.Classify(model) != TextProcessingModelTier.Unsupported)
+            .ToArray();
+        if (requireExactModel)
+        {
+            return supported;
+        }
+
+        AiModelDescriptor[] certified = supported
+            .Where(model => TextProcessingModelPolicy.Classify(model) == TextProcessingModelTier.CertifiedAutomatic)
+            .ToArray();
+        return certified.Length > 0 ? certified : supported;
     }
 
     private bool IsConnectionAvailable(AiConnectionSettings connection)
     {
+        EnsureConnectionConfigCurrent(connection);
         DateTimeOffset now = _timeProvider.GetUtcNow();
         if (!_connectionStatuses.TryGetValue(connection.Id, out AiConnectionRuntimeStatus? status))
         {
@@ -485,6 +525,7 @@ public sealed class AiGateway
 
     private bool IsRouteAvailable(AiConnectionSettings connection, string modelId)
     {
+        EnsureConnectionConfigCurrent(connection);
         if (!IsConnectionAvailable(connection))
         {
             return false;
@@ -506,6 +547,7 @@ public sealed class AiGateway
         AiConnectionSettings connection,
         CancellationToken cancellationToken)
     {
+        EnsureConnectionConfigCurrent(connection);
         DateTimeOffset now = _timeProvider.GetUtcNow();
         if (_modelCache.TryGetValue(connection.Id, out CachedModels? cached) &&
             now - cached.RefreshedAt < ModelCacheLifetime)

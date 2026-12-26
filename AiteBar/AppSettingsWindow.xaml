@@ -975,8 +975,6 @@
                             <Border Style="{StaticResource ModernDividerStyle}"/>
                             <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{local:Loc ResourceKey=Tool_AiteProfiles}" Style="{StaticResource ModernSettingTitleStyle}" Margin="0,0,20,0" VerticalAlignment="Center"/><local:HotkeyCaptureBox x:Name="HotkeyAiteProfiles" Grid.Column="1"/></Grid>
                             <Border Style="{StaticResource ModernDividerStyle}"/>
-                            <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{local:Loc ResourceKey=Tool_TelegramPostEditor}" Style="{StaticResource ModernSettingTitleStyle}" Margin="0,0,20,0" VerticalAlignment="Center"/><local:HotkeyCaptureBox x:Name="HotkeyTelegramPostEditor" Grid.Column="1"/></Grid>
-                            <Border Style="{StaticResource ModernDividerStyle}"/>
                             <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{local:Loc ResourceKey=Tool_IptvPlayer}" Style="{StaticResource ModernSettingTitleStyle}" Margin="0,0,20,0" VerticalAlignment="Center"/><local:HotkeyCaptureBox x:Name="HotkeyIptvPlayer" Grid.Column="1"/></Grid>
 
                                 </StackPanel>
@@ -1027,7 +1025,6 @@
                                 <Grid x:Name="QuickToolRowPromptBuilder" Margin="0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,20,0"><TextBlock Text="{local:Loc ResourceKey=QuickTool_PromptBuilder_Title}" Style="{StaticResource ModernSettingTitleStyle}"/><TextBlock Text="{local:Loc ResourceKey=QuickTool_PromptBuilder_Description}" Style="{StaticResource ModernSettingDescriptionStyle}"/></StackPanel><CheckBox x:Name="ChkShowPresetPromptBuilder" Grid.Column="1" Style="{StaticResource ModernSwitchStyle}"/></Grid>
                                 <Grid x:Name="QuickToolRowZenEditor" Margin="0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,20,0"><TextBlock Text="{local:Loc ResourceKey=QuickTool_ZenEditor_Title}" Style="{StaticResource ModernSettingTitleStyle}"/><TextBlock Text="{local:Loc ResourceKey=QuickTool_ZenEditor_Description}" Style="{StaticResource ModernSettingDescriptionStyle}"/></StackPanel><CheckBox x:Name="ChkShowPresetZenEditor" Grid.Column="1" Style="{StaticResource ModernSwitchStyle}"/></Grid>
                                 <Grid x:Name="QuickToolRowAiteProfiles" Margin="0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,20,0"><TextBlock Text="{local:Loc ResourceKey=QuickTool_AiteProfiles_Title}" Style="{StaticResource ModernSettingTitleStyle}"/><TextBlock Text="{local:Loc ResourceKey=QuickTool_AiteProfiles_Description}" Style="{StaticResource ModernSettingDescriptionStyle}"/></StackPanel><CheckBox x:Name="ChkShowPresetAiteProfiles" Grid.Column="1" Style="{StaticResource ModernSwitchStyle}"/></Grid>
-                                <Grid x:Name="QuickToolRowTelegramPostEditor" Margin="0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,20,0"><TextBlock Text="{local:Loc ResourceKey=QuickTool_TelegramPostEditor_Title}" Style="{StaticResource ModernSettingTitleStyle}"/><TextBlock Text="{local:Loc ResourceKey=QuickTool_TelegramPostEditor_Description}" Style="{StaticResource ModernSettingDescriptionStyle}"/></StackPanel><CheckBox x:Name="ChkShowPresetTelegramPostEditor" Grid.Column="1" Style="{StaticResource ModernSwitchStyle}"/></Grid>
                                 <Grid x:Name="QuickToolRowIptvPlayer" Margin="0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,20,0"><TextBlock Text="{local:Loc ResourceKey=QuickTool_IptvPlayer_Title}" Style="{StaticResource ModernSettingTitleStyle}"/><TextBlock Text="{local:Loc ResourceKey=QuickTool_IptvPlayer_Description}" Style="{StaticResource ModernSettingDescriptionStyle}"/></StackPanel><CheckBox x:Name="ChkShowPresetIptvPlayer" Grid.Column="1" Style="{StaticResource ModernSwitchStyle}"/></Grid>
                             </StackPanel>
                         </Border>
@@ -1059,14 +1056,6 @@
                                     <StackPanel x:Name="AiConnectionsList"/>
                                     <TextBlock x:Name="TxtAiConnectionsEmpty" Text="{local:Loc ResourceKey=AiSettings_NoConnections}" Style="{StaticResource ModernSettingDescriptionStyle}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <StackPanel x:Name="TelegramBotListBody" Visibility="Collapsed">
-                                    <StackPanel x:Name="TelegramBotsList"/>
-                                    <TextBlock x:Name="TxtTelegramBotsEmpty" Text="{local:Loc ResourceKey=TelegramSettings_NoBots}" Style="{StaticResource ModernSettingDescriptionStyle}" TextWrapping="Wrap"/>
-                                </StackPanel>
-                                <StackPanel x:Name="TelegramChannelListBody" Visibility="Collapsed">
-                                    <StackPanel x:Name="TelegramChannelsList"/>
-                                    <TextBlock x:Name="TxtTelegramChannelsEmpty" Text="{local:Loc ResourceKey=TelegramSettings_NoChannels}" Style="{StaticResource ModernSettingDescriptionStyle}" TextWrapping="Wrap"/>
-                                </StackPanel>
                                 <StackPanel x:Name="IptvListBody" Visibility="Collapsed">
                                     <StackPanel x:Name="IptvSourcesList"/>
                                     <TextBlock x:Name="TxtIptvSourcesEmpty" Text="{local:Loc ResourceKey=IptvSettings_NoSources}" Style="{StaticResource ModernSettingDescriptionStyle}" TextWrapping="Wrap"/>
@@ -1075,7 +1064,6 @@
                                         <Button x:Name="BtnRefreshAllIptv" Style="{StaticResource CommandButtonStyle}" Content="{local:Loc ResourceKey=IptvSettings_RefreshAll}" Click="BtnRefreshAllIptv_Click"/>
                                     </WrapPanel>
                                 </StackPanel>
-                                <StackPanel x:Name="AdditionalListBody" Visibility="Collapsed"/>
                                 <Button x:Name="UndoListRemoval" Style="{StaticResource CommandButtonStyle}" Content="{local:Loc ResourceKey=SettingsLists_UndoRemove}" Click="UndoListRemoval_Click" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>

@@ -115,18 +115,23 @@ internal sealed class PanelPackageService
                 await JsonSerializer.SerializeAsync(manifestStream, manifest, JsonOptions, cancellationToken);
             }
 
-            string? packageDirectory = Path.GetDirectoryName(packagePath);
+            string fullPackagePath = Path.GetFullPath(packagePath);
+            string? packageDirectory = Path.GetDirectoryName(fullPackagePath);
             if (!string.IsNullOrWhiteSpace(packageDirectory))
             {
                 Directory.CreateDirectory(packageDirectory);
             }
 
-            if (File.Exists(packagePath))
+            string tempPackagePath = Path.Combine(packageDirectory!, $".{Path.GetFileName(fullPackagePath)}.{Guid.NewGuid():N}.tmp");
+            try
             {
-                File.Delete(packagePath);
+                ZipFile.CreateFromDirectory(packageRoot, tempPackagePath, CompressionLevel.Optimal, includeBaseDirectory: false);
+                File.Move(tempPackagePath, fullPackagePath, overwrite: true);
             }
-
-            ZipFile.CreateFromDirectory(packageRoot, packagePath, CompressionLevel.Optimal, includeBaseDirectory: false);
+            finally
+            {
+                TryDeleteFile(tempPackagePath);
+            }
 
             return new PanelExportResult
             {
@@ -435,6 +440,21 @@ internal sealed class PanelPackageService
         }
     }
 
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex);
+        }
+    }
+
     private static string GetAppVersion()
     {
         Assembly assembly = typeof(PanelPackageService).Assembly;
@@ -648,6 +668,8 @@ internal static class AiteCommanderLinkMapper
             Icon = string.IsNullOrWhiteSpace(localImagePath) ? PickGlyphForActionType(actionType) : DefaultIcon,
             IconFont = FontHelper.FluentKey,
             Color = DefaultColor,
+            SkipScriptConfirmation = false,
+            RunAsAdmin = false,
             ImagePath = localImagePath,
             ContextId = targetContextId
         };

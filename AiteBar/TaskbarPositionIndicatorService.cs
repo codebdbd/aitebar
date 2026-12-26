@@ -371,6 +371,23 @@ internal class TaskbarPositionIndicatorService : IDisposable
         }
     }
 
+    public bool ContainsScreenPoint(int screenX, int screenY)
+    {
+        if (_disposed || _window == null || !_window.IsVisible)
+        {
+            return false;
+        }
+
+        IntPtr hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            return false;
+        }
+
+        return screenX >= rect.Left && screenX <= rect.Right &&
+               screenY >= rect.Top && screenY <= rect.Bottom;
+    }
+
     public void HandleGlobalMouseDown(int screenX, int screenY)
     {
         if (_disposed || _window == null)

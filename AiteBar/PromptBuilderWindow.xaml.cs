@@ -89,6 +89,9 @@ public partial class PromptBuilderWindow : DarkWindow
     private bool _isProgressStatusVisible;
     private int _infoStatusVersion;
     private string? _processingSourceText;
+    private string _aiConnectionsFingerprint;
+    private bool _isClosing;
+    private bool _pendingModelsReload;
 
     public PromptBuilderWindow(
         PromptBuilderService service,
@@ -100,8 +103,10 @@ public partial class PromptBuilderWindow : DarkWindow
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _mainWindow = mainWindow;
         _gateway = gateway ?? new AiGateway(settingsService);
+        _aiConnectionsFingerprint = AiModelSelectionHelper.BuildConnectionsFingerprint(_settingsService.Settings.Ai);
         _currentMode = PromptBuilderCategory.Images;
         InitializeComponent();
+        _settingsService.SettingsChanged += SettingsService_SettingsChanged;
         SourceInitialized += OnSourceInitialized;
         _progressTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
             UpdateProcessingProgress(), Dispatcher);
@@ -229,10 +234,11 @@ public partial class PromptBuilderWindow : DarkWindow
         RestoreEditorText(_settingsService.Settings, allowLastTextFallback: false);
         ApplyModeToUi();
         RefreshClipboardAvailability(showError: false);
-        _loadModelsCts = new CancellationTokenSource();
+        var initialCts = new CancellationTokenSource();
+        _loadModelsCts = initialCts;
         try
         {
-            await LoadModelsAsync(_loadModelsCts.Token);
+            await LoadModelsAsync(initialCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -245,12 +251,15 @@ public partial class PromptBuilderWindow : DarkWindow
         }
         finally
         {
-            _isLoadingModels = false;
             _isLoadingState = false;
-            _loadModelsCts?.Dispose();
-            _loadModelsCts = null;
-            RefreshUiState();
-            FocusEditor();
+            if (ReferenceEquals(_loadModelsCts, initialCts))
+            {
+                _isLoadingModels = false;
+                initialCts.Dispose();
+                _loadModelsCts = null;
+                RefreshUiState();
+                FocusEditor();
+            }
         }
     }
 
@@ -262,6 +271,8 @@ public partial class PromptBuilderWindow : DarkWindow
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        _isClosing = true;
+        _settingsService.SettingsChanged -= SettingsService_SettingsChanged;
         _processingCts?.Cancel();
         _loadModelsCts?.Cancel();
         SaveEditorText();
@@ -585,7 +596,41 @@ public partial class PromptBuilderWindow : DarkWindow
 
     private async void BtnRefreshModels_Click(object sender, RoutedEventArgs e)
     {
-        if (_isLoadingModels || _isProcessing)
+        await RefreshModelsAsync(resetConnectionStatuses: false);
+    }
+
+    private void SettingsService_SettingsChanged(object? sender, EventArgs e)
+    {
+        AiSettings? snapshotAi = (e as SettingsChangedEventArgs)?.SettingsSnapshot.Ai ?? _settingsService.Settings.Ai;
+        string nextFingerprint = AiModelSelectionHelper.BuildConnectionsFingerprint(snapshotAi);
+        if (string.Equals(nextFingerprint, _aiConnectionsFingerprint, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _aiConnectionsFingerprint = nextFingerprint;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing)
+            {
+                return;
+            }
+            if (_isProcessing)
+            {
+                _pendingModelsReload = true;
+                return;
+            }
+            _ = RefreshModelsAsync(resetConnectionStatuses: true);
+        });
+    }
+
+    private async Task RefreshModelsAsync(bool resetConnectionStatuses)
+    {
+        if (_isClosing || _isProcessing)
+        {
+            return;
+        }
+        if (_isLoadingModels && !resetConnectionStatuses)
         {
             return;
         }
@@ -595,11 +640,19 @@ public partial class PromptBuilderWindow : DarkWindow
         _loadModelsCts = refreshCts;
         try
         {
-            foreach (AiConnectionSettings connection in
-                     (_settingsService.Settings.Ai?.Connections ?? []).Where(connection => connection.IsEnabled))
+            if (resetConnectionStatuses)
             {
-                _gateway.InvalidateModelCache(connection.Id);
+                _gateway.ResetAllConnections();
             }
+            else
+            {
+                foreach (AiConnectionSettings connection in
+                         (_settingsService.Settings.Ai?.Connections ?? []).Where(connection => connection.IsEnabled))
+                {
+                    _gateway.InvalidateModelCache(connection.Id);
+                }
+            }
+            SetStatus(string.Empty);
             await LoadModelsAsync(refreshCts.Token);
         }
         catch (OperationCanceledException)
@@ -837,6 +890,11 @@ public partial class PromptBuilderWindow : DarkWindow
             _processingCts?.Dispose();
             _processingCts = null;
             RefreshUiState();
+            if (_pendingModelsReload && !_isClosing)
+            {
+                _pendingModelsReload = false;
+                _ = RefreshModelsAsync(resetConnectionStatuses: true);
+            }
             FocusEditor();
         }
     }
@@ -1683,8 +1741,7 @@ public partial class PromptBuilderWindow : DarkWindow
         {
             _models.Add(model);
         }
-        _hasAutomaticModel = logicalModels.Any(model =>
-            model.Tier == TextProcessingModelTier.CertifiedAutomatic);
+        _hasAutomaticModel = logicalModels.Count > 0;
         _hasSelectableModel = logicalModels.Count > 0;
         RestoreModelSelection();
         UpdateSelectedModelAvailability();
@@ -1825,7 +1882,11 @@ public partial class PromptBuilderWindow : DarkWindow
         Rect bounds = WindowState == WindowState.Normal
             ? new Rect(Left, Top, ActualWidth, ActualHeight)
             : RestoreBounds;
-        if (bounds.IsEmpty || !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height))
+        if (bounds.IsEmpty ||
+            !double.IsFinite(bounds.Left) ||
+            !double.IsFinite(bounds.Top) ||
+            !double.IsFinite(bounds.Width) ||
+            !double.IsFinite(bounds.Height))
         {
             return;
         }

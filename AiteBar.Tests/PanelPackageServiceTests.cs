@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using AiteBar;
 
@@ -413,6 +414,24 @@ public sealed class PanelPackageServiceTests : IDisposable
             {
             }
         }
+    }
+
+    [Fact]
+    public async Task ExportAsync_WhenCancelled_PreservesExistingPackageFile()
+    {
+        using TestEnvironment env = CreateEnvironment();
+        string packagePath = Path.Combine(_root, "existing.aitebarpanel");
+        byte[] originalBytes = [10, 20, 30, 40];
+        await File.WriteAllBytesAsync(packagePath, originalBytes);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            env.PackageService.ExportCurrentPanelAsync(packagePath, cts.Token));
+
+        Assert.True(File.Exists(packagePath));
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(packagePath));
     }
 
     private static void CreatePackageWithRepeatedEntries(string packagePath, int entryCount, int bytesPerEntry)

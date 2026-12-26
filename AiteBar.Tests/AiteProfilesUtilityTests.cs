@@ -465,6 +465,51 @@ public sealed class AiteProfilesUtilityTests
         }
     }
 
+    [Theory]
+    [InlineData("Default", "", "Def")]
+    [InlineData("default", "работа, клиент", "Def: работа, клиент")]
+    [InlineData("Profile 19", "", "Prof 19")]
+    [InlineData("Profile 19", "работа, тест", "Prof 19: работа, тест")]
+    [InlineData("CustomFolder", "tag", "CustomFolder: tag")]
+    [InlineData("", "", "-")]
+    [InlineData("", "only-tag", "only-tag")]
+    public void InfoHeaderDisplay_FormatsFolderLabelAndTags(string folder, string tagsText, string expected)
+    {
+        var item = new AiteProfileListItemViewModel(new AiteProfile
+        {
+            Folder = folder,
+            Name = "Test Profile",
+            Email = "test@example.com",
+            LastTs = 0,
+            Path = @"C:\Chrome\User Data\" + folder,
+            TagsText = tagsText
+        });
+
+        Assert.Equal(expected, item.InfoHeaderDisplay);
+    }
+
+    [Fact]
+    public void InfoHeaderDisplay_RaisesPropertyChangedWhenTagsChange()
+    {
+        var item = new AiteProfileListItemViewModel(new AiteProfile
+        {
+            Folder = "Profile 7",
+            Name = "Test",
+            Email = string.Empty,
+            LastTs = 0,
+            Path = @"C:\Chrome\User Data\Profile 7",
+            TagsText = string.Empty
+        });
+
+        var changedProperties = new List<string?>();
+        item.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        item.TagsText = "работа";
+
+        Assert.Contains(nameof(AiteProfileListItemViewModel.InfoHeaderDisplay), changedProperties);
+        Assert.Equal("Prof 7: работа", item.InfoHeaderDisplay);
+    }
+
     private static Task RunStaAsync(Action action)
     {
         var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);

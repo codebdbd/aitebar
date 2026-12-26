@@ -296,11 +296,20 @@ public sealed class IptvPlaylistService : IDisposable
         throw new InvalidOperationException("Too many redirects.");
     }
 
-    private static async Task ValidateDestinationSecurityAsync(Uri uri, CancellationToken cancellationToken)
+    internal static async Task ValidateDestinationSecurityAsync(Uri uri, CancellationToken cancellationToken)
     {
         if (uri.IsLoopback)
         {
             throw new InvalidOperationException("Loopback addresses are not permitted for remote playlists.");
+        }
+
+        if (IPAddress.TryParse(uri.DnsSafeHost, out IPAddress? literalIp))
+        {
+            if (IPAddress.IsLoopback(literalIp) || IsPrivateOrReservedIp(literalIp))
+            {
+                throw new InvalidOperationException($"Connecting to private or internal address {literalIp} is blocked for remote playlists.");
+            }
+            return;
         }
 
         IPAddress[] addresses;
@@ -308,10 +317,14 @@ public sealed class IptvPlaylistService : IDisposable
         {
             addresses = await Dns.GetHostAddressesAsync(uri.DnsSafeHost, cancellationToken);
         }
-        catch (SocketException)
+        catch (SocketException ex)
         {
-            // Если DNS не резолвится, оставляем HttpClient обработать ошибку сети
-            return;
+            throw new InvalidOperationException($"Unable to resolve host '{uri.DnsSafeHost}' for remote playlist.", ex);
+        }
+
+        if (addresses.Length == 0)
+        {
+            throw new InvalidOperationException($"Host '{uri.DnsSafeHost}' did not resolve to any IP address.");
         }
 
         foreach (var ip in addresses)
@@ -323,25 +336,42 @@ public sealed class IptvPlaylistService : IDisposable
         }
     }
 
-    private static bool IsPrivateOrReservedIp(IPAddress ip)
+    internal static bool IsPrivateOrReservedIp(IPAddress ip)
     {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
         if (ip.AddressFamily == AddressFamily.InterNetwork)
         {
             byte[] bytes = ip.GetAddressBytes();
+            // 0.0.0.0/8 ("this" network)
+            if (bytes[0] == 0) return true;
             // 10.0.0.0/8
             if (bytes[0] == 10) return true;
-            // 172.16.0.0/12
-            if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true;
-            // 192.168.0.0/16
-            if (bytes[0] == 192 && bytes[1] == 168) return true;
+            // 100.64.0.0/10 (CGNAT / shared address space)
+            if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return true;
             // 127.0.0.0/8 (loopback)
             if (bytes[0] == 127) return true;
             // 169.254.0.0/16 (link local)
             if (bytes[0] == 169 && bytes[1] == 254) return true;
+            // 172.16.0.0/12
+            if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true;
+            // 192.168.0.0/16
+            if (bytes[0] == 192 && bytes[1] == 168) return true;
+            // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved / broadcast)
+            if (bytes[0] >= 224) return true;
         }
         else if (ip.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            if (ip.IsIPv6SiteLocal || ip.IsIPv6LinkLocal || IPAddress.IPv6Loopback.Equals(ip))
+            byte[] bytes = ip.GetAddressBytes();
+            if (IPAddress.IPv6Any.Equals(ip) ||
+                IPAddress.IPv6Loopback.Equals(ip) ||
+                ip.IsIPv6SiteLocal ||
+                ip.IsIPv6LinkLocal ||
+                ip.IsIPv6Multicast ||
+                (bytes[0] & 0xFE) == 0xFC) // fc00::/7 (Unique Local Addresses)
             {
                 return true;
             }

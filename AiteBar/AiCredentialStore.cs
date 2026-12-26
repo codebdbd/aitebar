@@ -13,8 +13,6 @@ internal interface IAiCredentialStore
 
 internal sealed class WindowsAiCredentialStore : IAiCredentialStore
 {
-    internal const string TelegramBotTargetPrefix = "AiteBar:TelegramBot:";
-    internal const string TelegramServerTargetPrefix = "AiteBar:TelegramServer:";
     internal const string IptvSourceTargetPrefix = "AiteBar:IptvSource:";
 
     private const uint CredTypeGeneric = 1;
@@ -123,8 +121,6 @@ internal sealed class WindowsAiCredentialStore : IAiCredentialStore
     internal static bool IsSupportedTarget(string target) =>
         !string.IsNullOrWhiteSpace(target) &&
         (target.StartsWith(AiProviderCatalog.CredentialTargetPrefix, StringComparison.Ordinal) ||
-         target.StartsWith(TelegramBotTargetPrefix, StringComparison.Ordinal) ||
-         target.StartsWith(TelegramServerTargetPrefix, StringComparison.Ordinal) ||
          target.StartsWith(IptvSourceTargetPrefix, StringComparison.Ordinal));
 
     private static void ValidateTarget(string target)

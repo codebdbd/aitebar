@@ -170,6 +170,7 @@ internal sealed class AiteProfileListItemViewModel : NotifyObject
             if (SetProperty(ref _tagsText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(TagsDisplay));
+                OnPropertyChanged(nameof(InfoHeaderDisplay));
                 OnPropertyChanged(nameof(CategoryDisplay));
             }
         }
@@ -186,6 +187,8 @@ internal sealed class AiteProfileListItemViewModel : NotifyObject
     public string BookmarksDisplay => Bookmarks < 0 ? "-" : Bookmarks.ToString();
     public string DiskDisplay => DiskMb < 0 ? "-" : $"{DiskMb:0.#} MB";
     public string TagsDisplay => string.IsNullOrWhiteSpace(TagsText) ? "-" : TagsText;
+    public string ShortFolderLabel => AiteProfileFolderFormatter.FormatShortLabel(Folder);
+    public string InfoHeaderDisplay => AiteProfileFolderFormatter.FormatInfoHeader(Folder, TagsText);
 
     public string CategoryDisplay
     {
@@ -214,6 +217,59 @@ internal sealed class AiteProfileListItemViewModel : NotifyObject
     public string FavoriteGlyph => IsFavorite ? "\uE735" : "\uE734";
     public Brush FavoriteBrush => IsFavorite ? Brushes.Gold : Brushes.Gray;
     public string ProfileKey => AiteProfileKey.Build(Folder, Path);
+}
+
+internal static class AiteProfileFolderFormatter
+{
+    private const string ProfilePrefix = "Profile ";
+
+    public static string FormatShortLabel(string? folder)
+    {
+        string trimmed = (folder ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (string.Equals(trimmed, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Def";
+        }
+
+        if (trimmed.StartsWith(ProfilePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string suffix = trimmed[ProfilePrefix.Length..].Trim();
+            if (suffix.Length > 0)
+            {
+                return $"Prof {suffix}";
+            }
+        }
+
+        return trimmed;
+    }
+
+    public static string FormatInfoHeader(string? folder, string? tagsText)
+    {
+        string label = FormatShortLabel(folder);
+        string tags = (tagsText ?? string.Empty).Trim();
+
+        if (label.Length == 0 && tags.Length == 0)
+        {
+            return "-";
+        }
+
+        if (tags.Length == 0)
+        {
+            return label;
+        }
+
+        if (label.Length == 0)
+        {
+            return tags;
+        }
+
+        return $"{label}: {tags}";
+    }
 }
 
 internal static class AiteProfileKey

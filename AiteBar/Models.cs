@@ -197,7 +197,6 @@ public class AppSettings
         public bool ShowPresetPromptBuilder { get; set; } = false;
         public bool ShowPresetZenEditor { get; set; } = true;
         public bool ShowPresetAiteProfiles { get; set; } = true;
-        public bool ShowPresetTelegramPostEditor { get; set; } = true;
         public bool ShowPresetIptvPlayer { get; set; } = true;
     public bool ZenEditorExitOnSideClick { get; set; } = true;
     public double ZenEditorSideSafetyMargin { get; set; } = 48.0;
@@ -235,15 +234,8 @@ public class AppSettings
     public HotkeyBinding PromptBuilderHotkey { get; set; } = new();
     public HotkeyBinding ZenEditorHotkey { get; set; } = new();
     public HotkeyBinding AiteProfilesHotkey { get; set; } = new();
-    public HotkeyBinding TelegramPostEditorHotkey { get; set; } = new();
     public HotkeyBinding IptvPlayerHotkey { get; set; } = new();
-    public List<SettingsSourceEntry> RssFeeds { get; set; } = [];
-    public List<SettingsSourceEntry> TelegramReadingSources { get; set; } = [];
-    public List<SettingsSourceEntry> SavedPrompts { get; set; } = [];
-    public Dictionary<string, string> TelegramPublishingCategories { get; set; } = [];
     public List<string> AiConnectionDisplayOrder { get; set; } = [];
-    public List<string> TelegramBotDisplayOrder { get; set; } = [];
-    public List<string> TelegramChannelDisplayOrder { get; set; } = [];
     public FileSortUndoState? LastFileSortOperation { get; set; }
     public MultiFileSortUndoState? LastMultiFileSortOperation { get; set; }
     public List<string> SavedFileSortFolders { get; set; } = [];
@@ -260,14 +252,6 @@ public class AppSettings
     public bool TextProcessingIsAutoModel { get; set; } = true;
     public string? TextProcessingLastText { get; set; }
     public bool SaveTextProcessingDraft { get; set; } = false;
-
-    public double? TelegramPostEditorLeft { get; set; }
-    public double? TelegramPostEditorTop { get; set; }
-    public double? TelegramPostEditorWidth { get; set; }
-    public double? TelegramPostEditorHeight { get; set; }
-    public string? TelegramPostEditorWindowState { get; set; }
-    public string? TelegramPostEditorServerUrl { get; set; }
-    public string? TelegramPostEditorDeviceId { get; set; }
 
     public double? IptvPlayerLeft { get; set; }
     public double? IptvPlayerTop { get; set; }

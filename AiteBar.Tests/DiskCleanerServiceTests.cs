@@ -189,9 +189,11 @@ public sealed class DiskCleanerServiceTests
     [Fact]
     public async Task CleanAsync_RecycleBinPartialSuccess_ReportsPartiallyCleaned()
     {
-        string recycleBinPath = "C:\\$Recycle.Bin";
+        string userSid = "S-1-5-21-1234567890";
+        string recycleBinPath = $"C:\\$Recycle.Bin\\{userSid}";
         var mockFs = new MockFileSystemOperations();
         mockFs.FixedDrives = ["C:\\"];
+        mockFs.MockUserSid = userSid;
         mockFs.ExistingDirectories.Add(recycleBinPath);
         mockFs.DirectorySizes[recycleBinPath] = 1000;
 
@@ -717,5 +719,24 @@ public sealed class DiskCleanerServiceTests
         var report = Assert.Single(result.Reports);
         Assert.Equal(DiskCleanCategoryStatus.Succeeded, report.Status);
         Assert.Equal(0, report.FreedBytes);
+    }
+
+    [Fact]
+    public void GetUserRecycleBinPaths_WhenUserSidFolderMissingOrSidEmpty_DoesNotReturnSharedRecycleBin()
+    {
+        var mockFs = new MockFileSystemOperations
+        {
+            FixedDrives = ["C:\\", "D:\\"],
+            MockUserSid = "S-1-5-21-1234567890"
+        };
+        mockFs.ExistingDirectories.Add("C:\\$Recycle.Bin");
+        mockFs.ExistingDirectories.Add("D:\\$Recycle.Bin");
+        mockFs.ExistingDirectories.Add("D:\\$Recycle.Bin\\S-1-5-21-OTHERUSER");
+
+        var service = new DiskCleanerService(fs: mockFs);
+        Assert.Empty(service.GetUserRecycleBinPaths());
+
+        mockFs.MockUserSid = null;
+        Assert.Empty(service.GetUserRecycleBinPaths());
     }
 }

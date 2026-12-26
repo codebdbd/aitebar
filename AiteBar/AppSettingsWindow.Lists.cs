@@ -1,10 +1,7 @@
-using System.Globalization;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using AiteBar.IptvPlayer;
-using AiteBar.TelegramPostEditor.Services;
 using Control = System.Windows.Controls.Control;
 
 namespace AiteBar;
@@ -15,15 +12,11 @@ public partial class AppSettingsWindow
     private readonly Dictionary<SettingsListKind, Action> _listUndo = [];
     private readonly Dictionary<string, string> _sourceChecks = new(StringComparer.Ordinal);
     private readonly List<string> _aiDisplayOrder = [];
-    private readonly Dictionary<SettingsListKind, List<SettingsSourceEntry>> _sourceLists = [];
     private bool _savingListDraft;
     private SettingsListKind CurrentList => (SettingsListKind)Math.Max(0, SettingsListPicker.SelectedIndex);
 
     private void InitializeSettingsListDrafts()
     {
-        _sourceLists[SettingsListKind.Rss] = [.. _settings.RssFeeds];
-        _sourceLists[SettingsListKind.TelegramReading] = [.. _settings.TelegramReadingSources];
-        _sourceLists[SettingsListKind.Prompts] = [.. _settings.SavedPrompts];
         _aiDisplayOrder.AddRange(_settings.AiConnectionDisplayOrder);
         Closed += (_, _) => _listOperations.Cancel();
         Closing += (_, args) => args.Cancel |= _savingListDraft;
@@ -31,25 +24,13 @@ public partial class AppSettingsWindow
 
     private void SaveSettingsListDrafts(AppSettings settings)
     {
-        settings.RssFeeds = [.. _sourceLists[SettingsListKind.Rss]];
-        settings.TelegramReadingSources = [.. _sourceLists[SettingsListKind.TelegramReading]];
-        settings.SavedPrompts = [.. _sourceLists[SettingsListKind.Prompts]];
         settings.AiConnectionDisplayOrder = [.. _aiDisplayOrder];
-        settings.TelegramBotDisplayOrder = _telegramBots.Select(bot => bot.Id).ToList();
-        settings.TelegramChannelDisplayOrder = _telegramChannels.Select(channel => channel.Id).ToList();
-        settings.TelegramPublishingCategories = _telegramChannels.Where(channel => _telegramChannelCategories.ContainsKey(channel.Id))
-            .ToDictionary(channel => channel.Id, channel => _telegramChannelCategories[channel.Id], StringComparer.Ordinal);
     }
 
     private static string ListLabel(SettingsListKind kind) => LocalizationService.Get(kind switch
     {
         SettingsListKind.Ai => "SettingsLists_Ai",
-        SettingsListKind.Iptv => "SettingsLists_Iptv",
-        SettingsListKind.TelegramBots => "TelegramSettings_BotsTitle",
-        SettingsListKind.TelegramReading => "SettingsLists_TelegramReading",
-        SettingsListKind.TelegramPublishing => "SettingsLists_TelegramPublishing",
-        SettingsListKind.Rss => "SettingsLists_Rss",
-        _ => "SettingsLists_Prompts"
+        _ => "SettingsLists_Iptv"
     });
 
     private void RefreshSettingsListPicker()
@@ -61,30 +42,23 @@ public partial class AppSettingsWindow
 
     private void SettingsListPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SettingsListPicker.SelectedIndex < 0 || AdditionalListBody is null) return;
+        if (SettingsListPicker.SelectedIndex < 0 || IptvListBody is null) return;
         SettingsListKind selected = CurrentList;
         AiListBody.Visibility = VisibleWhen(selected == SettingsListKind.Ai);
         AiListOptions.Visibility = AiListBody.Visibility;
         IptvListBody.Visibility = VisibleWhen(selected == SettingsListKind.Iptv);
         IptvListOptions.Visibility = IptvListBody.Visibility;
-        TelegramBotListBody.Visibility = VisibleWhen(selected == SettingsListKind.TelegramBots);
-        TelegramChannelListBody.Visibility = VisibleWhen(selected == SettingsListKind.TelegramPublishing);
-        AdditionalListBody.Visibility = VisibleWhen(_sourceLists.ContainsKey(selected));
-        RefreshAdditionalRows();
         UpdateListUndo();
     }
 
     private static Visibility VisibleWhen(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
-    private async void AddSettingsListEntry_Click(object sender, RoutedEventArgs e)
+    private void AddSettingsListEntry_Click(object sender, RoutedEventArgs e)
     {
         switch (CurrentList)
         {
             case SettingsListKind.Ai: BtnAiAddConnection_Click(sender, e); break;
             case SettingsListKind.Iptv: BtnAddIptvPlaylist_Click(sender, e); break;
-            case SettingsListKind.TelegramBots: await EditTelegramBotAsync(null); break;
-            case SettingsListKind.TelegramPublishing: await EditTelegramChannelAsync(null); break;
-            default: EditSource(CurrentList, null); break;
         }
     }
 
@@ -188,118 +162,6 @@ public partial class AppSettingsWindow
             .ToDictionary(pair => pair.id, pair => pair.index, StringComparer.Ordinal);
         return entries.OrderBy(entry => ranks.GetValueOrDefault(getId(entry), int.MaxValue)).ToList();
     }
-
-    private void RefreshAdditionalRows()
-    {
-        AdditionalListBody.Children.Clear();
-        SettingsListKind kind = CurrentList;
-        if (!_sourceLists.TryGetValue(kind, out var entries)) return;
-        if (entries.Count == 0)
-        {
-            AdditionalListBody.Children.Add(new TextBlock { Text = Locale("SettingsLists_Empty"), Style = (Style)FindResource("ModernSettingDescriptionStyle") });
-        }
-        for (int index = 0; index < entries.Count; index++)
-        {
-            SettingsSourceEntry entry = entries[index];
-            int position = index;
-            string summary = kind == SettingsListKind.Prompts
-                ? entry.Value.Split('\n')[0]
-                : kind == SettingsListKind.Rss && Uri.TryCreate(entry.Value, UriKind.Absolute, out Uri? uri)
-                    ? uri.GetLeftPart(UriPartial.Path)
-                    : entry.Value;
-            string details = string.Join(" · ", new[] { entry.Category, summary, _sourceChecks.GetValueOrDefault(entry.Id, "") }.Where(value => !string.IsNullOrWhiteSpace(value)));
-            AdditionalListBody.Children.Add(BuildSettingsListRow(entry.Name, details,
-                kind == SettingsListKind.Rss ? entry.IsEnabled : null,
-                enabled =>
-                {
-                    entries[position] = entry with { IsEnabled = enabled };
-                    RefreshAdditionalRows();
-                },
-                index, entries.Count, offset => { MoveListItem(entries, position, offset); RefreshAdditionalRows(); },
-                async () =>
-                {
-                    bool valid = kind == SettingsListKind.Rss
-                        ? await CheckFeedAsync(entry.Value, _listOperations.Token)
-                        : kind == SettingsListKind.Prompts ? !string.IsNullOrWhiteSpace(entry.Value) : IsTelegramAddress(entry.Value);
-                    if (_listOperations.IsCancellationRequested) return;
-                    _sourceChecks[entry.Id] = Locale(!valid ? "SettingsLists_CheckFailed" :
-                        kind == SettingsListKind.TelegramReading ? "SettingsLists_AddressValid" : "SettingsLists_Checked");
-                    RefreshAdditionalRows();
-                }, () => EditSource(kind, entry), () =>
-                {
-                    entries.RemoveAt(position);
-                    RegisterListUndo(kind, () =>
-                    {
-                        entries.Insert(Math.Min(position, entries.Count), entry);
-                        RefreshAdditionalRows();
-                    });
-                    RefreshAdditionalRows();
-                }));
-        }
-    }
-
-    private void EditSource(SettingsListKind kind, SettingsSourceEntry? existing)
-    {
-        string valueKey = kind switch
-        {
-            SettingsListKind.Rss => "SettingsLists_RssUrl",
-            SettingsListKind.TelegramReading => "SettingsLists_ChannelAddress",
-            _ => "SettingsLists_PromptText"
-        };
-        var values = ShowListEditor(ListLabel(kind),
-            new("SettingsLists_Name", existing?.Name ?? ""),
-            new(valueKey, existing?.Value ?? "", Multiline: kind == SettingsListKind.Prompts),
-            new("SettingsLists_Category", existing?.Category ?? ""));
-        if (values is null) return;
-        if (!TryCreateSource(kind, values, existing, out SettingsSourceEntry? entry))
-        {
-            ShowListMessage("SettingsLists_InvalidEntry");
-            return;
-        }
-        List<SettingsSourceEntry> entries = _sourceLists[kind];
-        if (existing is null) entries.Add(entry!);
-        else entries[entries.IndexOf(existing)] = entry!;
-        _sourceChecks.Remove(entry!.Id);
-        RefreshAdditionalRows();
-    }
-
-    private bool TryCreateSource(SettingsListKind kind, string[] values, SettingsSourceEntry? existing, out SettingsSourceEntry? entry)
-    {
-        string name = Cell(values, 0);
-        string value = kind == SettingsListKind.Prompts && values.Length > 1 ? values[1] : Cell(values, 1);
-        entry = null;
-        if (kind == SettingsListKind.TelegramReading && !IsTelegramAddress(value) ||
-            kind == SettingsListKind.Rss && !TryWebUri(value, out _) ||
-            kind == SettingsListKind.Prompts && (name.Length == 0 || string.IsNullOrWhiteSpace(value))) return false;
-        if (kind == SettingsListKind.TelegramReading) value = TelegramChannelService.NormalizeChannelIdentifier(value);
-        string key = kind == SettingsListKind.Prompts ? name : value;
-        if (_sourceLists[kind].Any(item => item.Id != existing?.Id &&
-                string.Equals(kind == SettingsListKind.Prompts ? item.Name : item.Value, key,
-                    kind == SettingsListKind.Rss ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))) return false;
-        entry = (existing ?? new SettingsSourceEntry()) with
-        {
-            Name = name.Length == 0 ? value : name, Value = value, Category = Cell(values, 2),
-            IsEnabled = ReadEnabled(Cell(values, 3), existing?.IsEnabled ?? true)
-        };
-        return true;
-    }
-
-    private static bool TryWebUri(string value, out Uri? uri) =>
-        Uri.TryCreate(value, UriKind.Absolute, out uri) && uri.Scheme is "https" or "http" && uri.UserInfo.Length == 0;
-
-    private static bool IsTelegramAddress(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        string normalized = TelegramChannelService.NormalizeChannelIdentifier(value);
-        return long.TryParse(normalized, CultureInfo.InvariantCulture, out _) ||
-            normalized.Length > 1 && normalized[0] == '@' &&
-            normalized.Skip(1).All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
-    }
-
-    internal static async Task<bool> CheckFeedAsync(string address, CancellationToken cancellationToken) =>
-        await RssFeedReader.ReadAsync(address, cancellationToken) is not null;
-
-    internal static bool IsFeedXml(Stream stream) => RssFeedReader.Read(stream) is not null;
 
     private sealed record ListField(string Label, string Value = "", bool Secret = false, bool Multiline = false, IReadOnlyList<string>? Options = null);
     private sealed class SettingsListDialog : DarkWindow

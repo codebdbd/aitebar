@@ -565,7 +565,8 @@
                                     <TextBlock Grid.Column="4"
                                                Grid.Row="0"
                                                Margin="8,0,0,0"
-                                               Text="{Binding TagsDisplay}"
+                                               Text="{Binding InfoHeaderDisplay}"
+                                               ToolTip="{Binding InfoHeaderDisplay}"
                                                Style="{StaticResource AiteProfilesMutedTextStyle}"
                                                VerticalAlignment="Bottom"
                                                TextTrimming="CharacterEllipsis"/>

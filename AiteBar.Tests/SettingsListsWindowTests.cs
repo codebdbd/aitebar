@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using AiteBar.IptvPlayer;
 
 namespace AiteBar.Tests;
 
@@ -8,39 +9,48 @@ namespace AiteBar.Tests;
 public sealed class SettingsListsWindowTests
 {
     [Fact]
-    public Task ImportSkipsExistingFeedUntilExplicitUpdateAndKeepsItsIdAndEnabledState()
+    public Task ImportSkipsExistingIptvSourceUntilExplicitUpdateAndKeepsItsIdAndEnabledState()
     {
         return QuickNoteWindowCloseTests.RunStaAsync(async () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), "AiteBar-SettingsLists-" + Guid.NewGuid().ToString("N"));
             PathHelper.SetAppDataFolderOverride(directory);
-            var original = new SettingsSourceEntry { Name = "Updates", Value = "https://example.org/rss", IsEnabled = false };
+            var original = new IptvPlaylistSource
+            {
+                Name = "Channels",
+                Kind = IptvSourceKind.Url,
+                Location = "https://example.org/playlist.m3u",
+                IsEnabled = false
+            };
             try
             {
                 var service = new AppSettingsService
                 {
-                    Settings = new AppSettings { ClipboardManagerPersistHistory = false, RssFeeds = [original] }
+                    Settings = new AppSettings
+                    {
+                        ClipboardManagerPersistHistory = false,
+                        Iptv = new IptvSettings { Sources = [original] }
+                    }
                 };
                 var mainWindow = new MainWindow(service);
                 try
                 {
-                    var settings = new AppSettingsWindow(mainWindow, AppSettingsSection.RssFeeds);
+                    var settings = new AppSettingsWindow(mainWindow, AppSettingsSection.Iptv);
                     try
                     {
                         settings.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
                         var picker = Assert.IsType<ComboBox>(settings.FindName("SettingsListPicker"));
-                        Assert.Equal((int)SettingsListKind.Rss, picker.SelectedIndex);
-                        string[] values = ["New title", original.Value, "IT"];
-                        var existing = Assert.IsType<SettingsSourceEntry>(settings.FindImportTarget(SettingsListKind.Rss, values));
-                        Assert.True(settings.IsValidImport(SettingsListKind.Rss, values, existing));
-                        Assert.False(await settings.ImportListRowAsync(SettingsListKind.Rss, values));
-                        await settings.UpdateImportedRowAsync(SettingsListKind.Rss, values, existing);
-                        var updated = Assert.IsType<SettingsSourceEntry>(settings.FindImportTarget(SettingsListKind.Rss, values));
+                        Assert.Equal((int)SettingsListKind.Iptv, picker.SelectedIndex);
+                        string[] values = ["New title", original.Location, "Url", "False"];
+                        var existing = Assert.IsType<IptvPlaylistSource>(settings.FindImportTarget(SettingsListKind.Iptv, values));
+                        Assert.True(settings.IsValidImport(SettingsListKind.Iptv, values, existing));
+                        Assert.False(await settings.ImportListRowAsync(SettingsListKind.Iptv, values));
+                        await settings.UpdateImportedRowAsync(SettingsListKind.Iptv, values, existing);
+                        var updated = Assert.IsType<IptvPlaylistSource>(settings.FindImportTarget(SettingsListKind.Iptv, values));
                         Assert.Equal(original.Id, updated.Id);
                         Assert.Equal("New title", updated.Name);
-                        Assert.Equal("IT", updated.Category);
                         Assert.False(updated.IsEnabled);
-                        Assert.Equal(original, Assert.Single(service.Settings.RssFeeds));
+                        Assert.Equal(original.Id, Assert.Single(service.Settings.Iptv.Sources).Id);
                     }
                     finally { settings.Close(); }
                 }
@@ -49,14 +59,13 @@ public sealed class SettingsListsWindowTests
             finally
             {
                 PathHelper.ClearAppDataFolderOverride();
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
                 if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
             }
         });
     }
 
     [Fact]
-    public Task PickerSwitchesBetweenAllSevenListsAndPreservesTheIptvDeepLink()
+    public Task PickerSwitchesBetweenAllFourListsAndPreservesTheIptvDeepLink()
     {
         return QuickNoteWindowCloseTests.RunStaAsync(() =>
         {
@@ -69,7 +78,10 @@ public sealed class SettingsListsWindowTests
                     Settings = new AppSettings
                     {
                         ClipboardManagerPersistHistory = false,
-                        RssFeeds = [new() { Name = "News", Value = "https://example.org/rss" }]
+                        Iptv = new IptvSettings
+                        {
+                            Sources = [new() { Name = "Channels", Kind = IptvSourceKind.Url, Location = "https://example.org/playlist.m3u" }]
+                        }
                     }
                 };
                 var mainWindow = new MainWindow(service);
@@ -80,21 +92,12 @@ public sealed class SettingsListsWindowTests
                     {
                         settings.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
                         var picker = Assert.IsType<ComboBox>(settings.FindName("SettingsListPicker"));
-                        Assert.Equal(7, picker.Items.Count);
+                        Assert.Equal(2, picker.Items.Count);
                         Assert.Equal((int)SettingsListKind.Iptv, picker.SelectedIndex);
                         Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(settings.FindName("IptvListBody")).Visibility);
-                        picker.SelectedIndex = (int)SettingsListKind.Rss;
-                        var list = Assert.IsType<StackPanel>(settings.FindName("AdditionalListBody"));
-                        Assert.Equal(Visibility.Visible, list.Visibility);
-                        Assert.Single(list.Children);
+                        picker.SelectedIndex = (int)SettingsListKind.Ai;
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(settings.FindName("AiListBody")).Visibility);
                         Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(settings.FindName("IptvListBody")).Visibility);
-                        var row = Assert.IsType<Grid>(list.Children[0]);
-                        CheckBox toggle = Assert.Single(row.Children.OfType<CheckBox>());
-                        toggle.IsChecked = false;
-                        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        var updatedRow = Assert.IsType<Grid>(list.Children[0]);
-                        Assert.NotSame(row, updatedRow);
-                        Assert.False(Assert.Single(updatedRow.Children.OfType<CheckBox>()).IsChecked);
 
                         var navigation = Assert.IsType<ListBox>(settings.FindName("SettingsNavigationList"));
                         var general = Assert.IsType<Border>(settings.FindName("GeneralSettingsSection"));
@@ -106,10 +109,9 @@ public sealed class SettingsListsWindowTests
                         Assert.Equal(Visibility.Visible, general.Visibility);
                         Assert.Equal(Visibility.Collapsed, resources.Visibility);
                         navigation.SelectedIndex = 4;
-                        Assert.Equal((int)SettingsListKind.Rss, picker.SelectedIndex);
-                        Assert.False(Assert.Single(updatedRow.Children.OfType<CheckBox>()).IsChecked);
-                        settings.NavigateToSection(AppSettingsSection.SavedPrompts);
-                        Assert.Equal((int)SettingsListKind.Prompts, picker.SelectedIndex);
+                        Assert.Equal((int)SettingsListKind.Ai, picker.SelectedIndex);
+                        settings.NavigateToSection(AppSettingsSection.Iptv);
+                        Assert.Equal((int)SettingsListKind.Iptv, picker.SelectedIndex);
                         settings.NavigateToSection(AppSettingsSection.About);
                         Assert.Equal(Visibility.Collapsed, resources.Visibility);
                         Assert.Equal(Visibility.Visible, about.Visibility);
@@ -127,7 +129,6 @@ public sealed class SettingsListsWindowTests
             finally
             {
                 PathHelper.ClearAppDataFolderOverride();
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
                 if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
             }
             return Task.CompletedTask;

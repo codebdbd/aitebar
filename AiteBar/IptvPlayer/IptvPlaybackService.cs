@@ -134,10 +134,10 @@ public sealed class IptvPlaybackService : IDisposable
             {
                 // Инициализируем LibVLC core (расположение нативных библиотек)
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string x64Path = Path.Combine(baseDir, "libvlc", "win-x64");
-                if (Directory.Exists(x64Path))
+                string libVlcPath = GetLibVlcDirectory(baseDir, Environment.Is64BitProcess);
+                if (Directory.Exists(libVlcPath))
                 {
-                    Core.Initialize(x64Path);
+                    Core.Initialize(libVlcPath);
                 }
                 else
                 {
@@ -150,6 +150,13 @@ public sealed class IptvPlaybackService : IDisposable
                 Logger.Log(ex);
             }
         }
+    }
+
+    internal static string GetLibVlcDirectory(string baseDir, bool is64BitProcess)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseDir);
+        string architectureFolder = is64BitProcess ? "win-x64" : "win-x86";
+        return Path.Combine(baseDir, "libvlc", architectureFolder);
     }
 
     public void PlayChannel(IptvChannel channel)

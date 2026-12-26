@@ -397,22 +397,17 @@ public sealed class DiskCleanerService
     public IEnumerable<string> GetUserRecycleBinPaths()
     {
         string? userSid = _fs.GetCurrentUserSid();
+        if (string.IsNullOrEmpty(userSid))
+        {
+            yield break;
+        }
+
         foreach (var rootPath in _fs.EnumerateFixedDriveRootPaths())
         {
-            if (!string.IsNullOrEmpty(userSid))
+            string userRb = Path.Combine(rootPath, "$Recycle.Bin", userSid);
+            if (_fs.DirectoryExists(userRb))
             {
-                string userRb = Path.Combine(rootPath, "$Recycle.Bin", userSid);
-                if (_fs.DirectoryExists(userRb))
-                {
-                    yield return userRb;
-                    continue;
-                }
-            }
-
-            string topRb = Path.Combine(rootPath, "$Recycle.Bin");
-            if (_fs.DirectoryExists(topRb))
-            {
-                yield return topRb;
+                yield return userRb;
             }
         }
     }

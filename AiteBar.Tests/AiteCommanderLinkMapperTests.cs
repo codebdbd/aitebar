@@ -650,4 +650,22 @@ public sealed class AiteCommanderLinkMapperTests
 
         Assert.NotEqual(a.Id, b.Id);
     }
+
+    [Theory]
+    [InlineData("script")]
+    [InlineData("program")]
+    public void ToCustomElement_ScriptAndProgram_RequiresScriptConfirmation(string acType)
+    {
+        using JsonDocument doc = Parse($@"
+        {{
+            ""name"": ""Run"",
+            ""url"": ""C:\\Tools\\run.ps1"",
+            ""type"": ""{acType}""
+        }}");
+
+        CustomElement result = AiteCommanderLinkMapper.ToCustomElement(doc.RootElement, "ctx-1", _ => "");
+
+        Assert.False(result.SkipScriptConfirmation);
+        Assert.False(result.RunAsAdmin);
+    }
 }

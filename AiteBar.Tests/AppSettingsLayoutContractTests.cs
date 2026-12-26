@@ -21,18 +21,18 @@ public sealed class AppSettingsLayoutContractTests
         "PanelContextsList",
         "HotkeyNextContext", "HotkeyPreviousContext", "HotkeyAddButton",
         "HotkeyFileSorter", "HotkeyIconConverter", "HotkeyQuickNote", "HotkeyColorPicker", "HotkeyTimerStopwatch", "HotkeyQRCodeGenerator", "HotkeyClipboardManager",
-        "HotkeyTextProcessing", "HotkeyPromptBuilder", "HotkeyZenEditor", "HotkeyAiteProfiles", "HotkeyTelegramPostEditor", "HotkeyIptvPlayer",
+        "HotkeyTextProcessing", "HotkeyPromptBuilder", "HotkeyZenEditor", "HotkeyAiteProfiles", "HotkeyIptvPlayer",
         "ChkShowPresetSearch", "ChkShowPresetScreenshot", "ChkShowPresetVideo", "ChkShowPresetCalc",
         "ChkShowPresetExplorer", "ChkShowPresetDownloads", "ChkShowPresetFileSorter", "ChkShowPresetDiskCleaner", "ChkShowPresetIconConverter",
         "ChkShowPresetTimerStopwatch", "ChkShowPresetColorPicker", "ChkShowPresetQuickNote", "ChkShowPresetQRCodeGenerator",
         "ChkShowPresetClipboardManager", "ChkShowPresetShowDesktop", "ChkShowPresetAppsFolder", "ChkShowPresetCopilot",
-        "ChkShowPresetTextProcessing", "ChkShowPresetPromptBuilder", "ChkShowPresetZenEditor", "ChkShowPresetAiteProfiles", "ChkShowPresetTelegramPostEditor", "ChkShowPresetIptvPlayer",
+        "ChkShowPresetTextProcessing", "ChkShowPresetPromptBuilder", "ChkShowPresetZenEditor", "ChkShowPresetAiteProfiles", "ChkShowPresetIptvPlayer",
         "ChkClipboardManagerPersistHistory", "ChkIptvAutoUpdate", "QuickToolsList",
         "QuickToolRowQuickNote", "QuickToolRowQRCodeGenerator", "QuickToolRowDownloads", "QuickToolRowVideo",
         "QuickToolRowCopilot", "QuickToolRowCalculator", "QuickToolRowIconConverter", "QuickToolRowClipboardManager",
         "QuickToolRowColorPicker", "QuickToolRowSearch", "QuickToolRowShowDesktop", "QuickToolRowAppsFolder",
         "QuickToolRowExplorer", "QuickToolRowScreenshot", "QuickToolRowFileSorter", "QuickToolRowDiskCleaner", "QuickToolRowTimerStopwatch",
-        "QuickToolRowTextProcessing", "QuickToolRowPromptBuilder", "QuickToolRowZenEditor", "QuickToolRowAiteProfiles", "QuickToolRowTelegramPostEditor", "QuickToolRowIptvPlayer"
+        "QuickToolRowTextProcessing", "QuickToolRowPromptBuilder", "QuickToolRowZenEditor", "QuickToolRowAiteProfiles", "QuickToolRowIptvPlayer"
     ];
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class AppSettingsLayoutContractTests
             element.Attribute(XamlNamespace + "Name")?.Value is "TxtPanelSizeValue" or "TxtActivationZoneValue" or "TxtActivationDelayValue");
         Assert.DoesNotContain(window.Descendants(PresentationNamespace + "Style"), element =>
             element.Attribute(XamlNamespace + "Key")?.Value is "ModernValueChipStyle" or "ModernValueChipTextStyle");
-        Assert.Equal(16, window.Descendants().Count(element => element.Name.LocalName == "HotkeyCaptureBox"));
+        Assert.Equal(15, window.Descendants().Count(element => element.Name.LocalName == "HotkeyCaptureBox"));
         Assert.DoesNotContain(window.Descendants(), element =>
             (element.Attribute(XamlNamespace + "Name")?.Value ?? string.Empty).EndsWith("Key", StringComparison.Ordinal));
 
