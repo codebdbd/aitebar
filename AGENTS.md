@@ -153,13 +153,13 @@ dotnet vstest .\AiteBar.Tests\bin\Release\net10.0-windows\AiteBar.Tests.dll
 - hotkeys
 - доступ к функциям из tray
 
-5. Если менялись версия, publish-логика, installer-логика или пути артефактов:
+5. После любых изменений обязательно пересобирать **оба** инсталлятора (`win-x64` и `win-x86`):
 
 ```powershell
 .\installer\Build-Installer.ps1
 ```
 
-После этого проверить, что актуальный инсталлятор действительно лежит в:
+После этого проверить, что в `artifacts\installer` лежат актуальные файлы (`AiteBar-Setup-win-x64.exe`, `AiteBar-Setup-win-x86.exe`, `SHA256SUMS.txt`):
 
 ```text
 artifacts\installer
